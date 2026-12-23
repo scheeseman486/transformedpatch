@@ -75,7 +75,7 @@ float fixRow(Ctx& c, float x, float y, float w, bool installed, bool& focusable)
 
 // The Avatar and Mii racers: an import from the user's own Xbox 360 disc image, then a switch.
 // The character grid plugin they need is loaded by the patch's loader, on or off, and blocks
-// online play while it's there.
+// online play while it's there, unless the patch allows it among its own players.
 void racersSection(Ctx& c, float x, float y, float w, bool patchInstalled) {
     AppState& st = c.st;
     RacersView& r = st.racers;
@@ -237,12 +237,27 @@ void drawPatch(Ctx& c) {
     s.enabled = switchRow(c, makeId("patch"), {x, y, colL, 60}, "Enable patch", s.enabled);
     c.ui.setDefaultFocus(makeId("patch"));
     y += 70;
-    // Shown whether or not the patch is on, so it's read before switching it on. The racers' grid
-    // plugin blocks online too, with the patch on or off (src/fix/block_online.h).
-    warnBox(c, {x, y, colL, 52}, s.enabled                ? "Online is disabled while the patch is on"
-                                 : c.st.racers.enabled ? "Online is disabled while the racers are on"
-                                                       : "Enabling the patch disables Online");
-    y += 62 + 14;
+    if (s.enabled) {
+        s.online = switchRow(c, makeId("online"), {x, y, colL, 60}, "Enable patched online play (no VAC)", s.online);
+        y += 70;
+        if (s.online) {
+            // Hidden while the racers are being switched: they change it.
+            const std::string& code = c.st.onlineCode;
+            c.p.text(Font::Medium, 15, x + 4, y - 2, col::Muted,
+                     c.st.racers.busy ? "Match code: \xE2\x80\xA6"
+                     : c.st.onlineUnreadable ? "Online is off: some game files couldn't be read"
+                     : code.empty() ? "Match code: \xE2\x80\xA6" : "Match code: " + code + ". Must be the same for everyone.", 0, 20);
+            y += 28;
+        }
+        y += 14;
+    } else {
+        // Read before switching it on. The racers' grid plugin blocks online too, and only the
+        // patch lifts that (src/fix/block_online.h).
+        warnBox(c, {x, y, colL, 52}, c.st.racers.enabled ? "Online is disabled while the racers are on"
+                                     : s.online          ? "With the patch on, Online is patched players only"
+                                                         : "Enabling the patch disables Online");
+        y += 62 + 14;
+    }
 
     const float xr = v.left + colL + 40, wr = v.right - xr;
     if (!s.enabled) {

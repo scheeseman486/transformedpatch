@@ -1,9 +1,9 @@
 #pragma once
 
-// Online play is always off while anything of Transformed Patch changes the game, with no setting
-// to turn it back on: playing others with changed code or timing risks a VAC ban. Used by the fix
-// (TransformedFix.asi) and by the racers' grid plugin (gridext.asi), which loads even while the
-// patch is switched off.
+// Online play is off while anything of Transformed Patch changes the game: playing others with
+// changed code or timing risks a VAC ban. Used by the fix (TransformedFix.asi) and by the racers'
+// grid plugin (gridext.asi), which loads even while the patch is switched off. Only the fix lifts
+// it, and only for play among its own users, away from VAC (online_play.cpp).
 //
 // Creating and joining a lobby report "failed" (state 4) at once, which the game shows as a normal
 // connection error. Both plugins may get here at about the same time, so each byte may already be

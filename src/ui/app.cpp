@@ -8,6 +8,7 @@
 #include "platform/log.h"
 #include "platform/process.h"
 #include "platform/win.h"
+#include "fix/content_id.h"
 #include "racers/install.h"
 #include "ui/art.h"
 #include "ui/fonts.h"
@@ -61,6 +62,7 @@ struct PageSpec {
     InputMode mode = InputMode::Mouse;
     PadFamily family = PadFamily::Xbox;
     bool demo = false;
+    bool online = false;                                 // "online": patched online play on
     bool licences = false;
     bool counting = false;
     bool listening = false;
@@ -88,6 +90,7 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "nintendo") ps.family = PadFamily::Nintendo;
         else if (t == "nintendosteam") ps.family = PadFamily::NintendoSteam;
         else if (t == "demo") ps.demo = true;
+        else if (t == "online") ps.online = true;
         else if (t == "countdown") ps.counting = true;
         else if (t == "listening") ps.listening = true;
         else if (t == "import") { ps.page = Page::Patch; ps.racers = RacersView::Stage::Running; }
@@ -181,6 +184,7 @@ private:
     // The Avatar and Mii racers (docs/PLAN.md §6, Racers).
     void refreshRacers(bool repair = false);
     void switchRacers(bool on);
+    void refreshOnlineCode();
     void updateFix();
     void changeFix(bool install);
     void lookForImage();
@@ -400,6 +404,23 @@ void App::refreshRacers(bool repair) {
             if (!st_.racers.busy)
                 st_.racers.enabled = s.enabled;
             redraw_ = std::max(redraw_, 1);
+            refreshOnlineCode();
+        });
+    });
+}
+
+// Worked out by the fix's own code, so it's the tag the game will use. Read when the Patch page opens (tracks may
+// have been added meanwhile) and after anything there that changes it.
+void App::refreshOnlineCode() {
+    if (st_.page != Page::Patch)
+        return;
+    const std::wstring dir = prof_.paths.gameDir + L"\\";
+    worker_.post([this, dir] {
+        const content_id::Result r = content_id::compute(dir);
+        worker_.toMain([this, r] {
+            st_.onlineCode = r.ok ? content_id::code(r) : "";
+            st_.onlineUnreadable = !r.ok;
+            redraw_ = std::max(redraw_, 1);
         });
     });
 }
@@ -418,6 +439,7 @@ void App::switchRacers(bool on) {
             st_.racers.installed = s.installed;
             st_.racers.enabled = s.enabled;
             redraw_ = std::max(redraw_, 2);
+            refreshOnlineCode();
         });
     });
 }
@@ -1157,6 +1179,8 @@ void App::frame() {
     }
     if (ui_.endFrame())
         redraw_ = std::max(redraw_, 1);
+    if (st_.page == Page::Patch && pageAtStart != Page::Patch)
+        refreshOnlineCode();
 
     // Closing the racer popover gives focus back to the row it came from.
     if (popoverAtStart && !st_.racers.popover()) {
@@ -1383,6 +1407,10 @@ int App::screenshot() {
         st_.racers.found = "Z:\\Games\\SART\\Sonic & All-Stars Racing Transformed (USA, Europe).iso";
         if (ps.racers == RacersView::Stage::Done)
             st_.racers.installed = st_.racers.enabled = true;
+    }
+    if (ps.online) {
+        prof_.patch.online = true;
+        st_.onlineCode = "tp1-4f35bb32";
     }
     st_.banner = prof_.firstRun;
     for (int i = 0; i < 3; ++i)  // focus settles on the page's default

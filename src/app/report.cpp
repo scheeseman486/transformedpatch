@@ -1,6 +1,7 @@
 #include "app/report.h"
 
 #include "core/players.h"
+#include "fix/content_id.h"
 #include "platform/controllers.h"
 #include "platform/display.h"
 #include "platform/win.h"
@@ -122,9 +123,13 @@ std::string diagnosticsReport(const Profile& profile) {
         t.line("Runtime patch: %s; frame rate %d, scale %g, AF %d, shadows %d to %d, 2-player split %s, racers %s, Online %s",
                pt.enabled ? "on" : "off", pt.frameRate, static_cast<double>(pt.renderScale), pt.anisotropic, pt.shadowMapSize,
                pt.shadowDistance, pt.splitScreenLayout ? "side by side" : "top/bottom", racersOn ? "on" : "off",
-               pt.enabled || racersOn ? "off" : "on");
+               pt.enabled ? pt.online ? "patched players only" : "off" : racersOn ? "off" : "on");
     else
         t.line("Runtime patch: not installed");
+    if (profile.patchInstalled && pt.enabled && pt.online) {
+        const content_id::Result r = content_id::compute(paths.gameDir + L"\\");
+        t.line("Online match code: %s (%s)", r.ok ? content_id::code(r).c_str() : "unreadable", r.parts.c_str());
+    }
 
     const ControllerScan scan = scanControllers();
     t.blank();

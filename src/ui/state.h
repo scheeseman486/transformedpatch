@@ -108,6 +108,8 @@ struct AppState {
 
     RacersView racers;
     FixView fix;
+    std::string onlineCode;  // what players compare to race online (fix/content_id.h); empty until read
+    bool onlineUnreadable = false;  // the game's files couldn't be read: online stays off
 };
 
 struct Ctx {

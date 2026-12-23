@@ -10,6 +10,7 @@ namespace tl {
 struct PatchSettings {
     // As the patch reads them when a key is missing.
     bool enabled = true;
+    bool online = false;     // among players of the patch only; off: no online play
     int frameRate = 60;      // 0: no limit
     float renderScale = 1;   // 1 to 4
     int anisotropic = 16;    // 0: as the game sets it

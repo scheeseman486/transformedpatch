@@ -108,6 +108,8 @@ PatchSettings readPatchSettings(std::string_view text) {
             v = static_cast<int>(std::clamp(*n, static_cast<float>(lo), static_cast<float>(hi)));
     };
     flag("Patch", "Enabled", s.enabled);
+    if (const auto n = number(text, "Online", "Enabled"))
+        s.online = *n == 1;  // as the patch reads it: anything else is off
     whole("Display", "FrameRate", s.frameRate, 0, 1000);
     if (s.frameRate)
         s.frameRate = std::max(s.frameRate, 30);
@@ -134,6 +136,7 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     };
     const auto n = [](auto v) { return static_cast<float>(v); };
     put("Patch", "Enabled", n(was.enabled), n(now.enabled));
+    put("Online", "Enabled", n(was.online), n(now.online));
     put("Display", "FrameRate", n(was.frameRate), n(now.frameRate));
     put("Display", "DpiAware", n(was.dpiAware), n(now.dpiAware));
     put("Display", "ButtonIcons", n(was.buttonIcons), n(now.buttonIcons));

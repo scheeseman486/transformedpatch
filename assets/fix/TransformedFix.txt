@@ -18,9 +18,13 @@ Frame rate
   Physics and car handling keep their normal speed above 60.
 
 Online
-  Online play is always off while the fix is on: playing others with a changed game risks a VAC ban.
-  To play online, switch the fix off (Enabled=0 under [Patch]), and the Avatar and Mii racers too
-  if you added them with Transformed Launcher.
+  Off by default while the fix is on: playing on VAC servers with a changed game risks a VAC ban.
+  Enabled=1 under [Online] lets you play others who have the fix, away from VAC. New and little tested.
+  Everyone needs the same version of the fix and the same added racers and tracks: compare the match
+  code on Transformed Launcher's Patch page, or the "tag" line in TransformedFix.log. The frame rate is 60
+  online and returns to your setting afterwards.
+  To play everyone else, switch the fix off (Enabled=0 under [Patch]), and the Avatar and Mii racers
+  too if you added them with Transformed Launcher.
 
 If something goes wrong
   See TransformedFix.log beside the game.

@@ -76,7 +76,7 @@ set(fx "${CMAKE_SOURCE_DIR}/src/fix")
 add_library(fix_loader SHARED src/fix/loader.cpp src/fix/loader.def)
 set_target_properties(fix_loader PROPERTIES OUTPUT_NAME d3d9)
 # The launcher's own pad recognition goes into the fix too, so both see a pad the same way.
-add_library(fix SHARED src/fix/fix.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
+add_library(fix SHARED src/fix/fix.cpp src/fix/online_play.cpp src/fix/content_id.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
   src/core/pad_identity.cpp src/platform/steam_pads.cpp src/support/nothrow.cpp
   "${CMAKE_BINARY_DIR}/generated/shaders.h")
 set_target_properties(fix PROPERTIES OUTPUT_NAME TransformedFix SUFFIX ".asi")
@@ -137,6 +137,7 @@ add_library(tl_win STATIC
   src/platform/steam_pads.cpp
   src/app/profile.cpp
   src/app/fix_install.cpp
+  src/fix/content_id.cpp
   src/launch/game_launcher.cpp
   src/assets/embedded.cpp
   "${CMAKE_BINARY_DIR}/generated/assets.cpp")
@@ -277,6 +278,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
     tests/test_ui_logic.cpp
     tests/test_racers.cpp
     tests/test_fix_install.cpp
+    tests/test_content_id.cpp
     src/ui/icons.cpp
     src/ui/nav.cpp
     src/ui/viewport.cpp)

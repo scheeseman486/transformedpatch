@@ -58,7 +58,7 @@ Extract everything from the supplied zip file into the game folder. Settings are
 
 The launcher keeps the loader and patch in step with its own copy, and never touches `dxvk\`. **Remove** appears on the Patch page once the patch is switched off and deletes the fix's other files; **Install** puts them back.
 
-Online play is disabled while the patch is on. I am considering online as something to be added in the future, but VAC will need to be disabled and I want to be careful about how I do that.
+Online play is disabled while the patch is on, unless you switch on **Enable patched online play (no VAC)** on the Patch page (`Enabled=1` under `[Online]`). Then you only meet others who have the patch and the same added racers and tracks, on servers without VAC. Can't find each other? Compare the **match code** under the switch: it must be the same for everyone. It is new and little tested. The game runs at 60 fps online and goes back to your frame rate afterwards.
 
 ## Avatar and Mii
 
@@ -69,7 +69,7 @@ You need:
 - Transformed Fix;
 - a disc image (`.iso`) of your own Xbox 360 copy of Sonic & All Stars Racing Transformed. Yes, the Xbox version has both!
 
-On the Patch page, choose **Import from disc**. If you place your disc image in the game folder you'll get a prompt to read from that; otherwise a file prompt opens. The conversion should take a moment, afterwards a switch can turn the racers off and on. Online play is disabled while they're on.
+On the Patch page, choose **Import from disc**. If you place your disc image in the game folder you'll get a prompt to read from that; otherwise a file prompt opens. The conversion should take a moment, afterwards a switch can turn the racers off and on. While they're on, online play needs the patch's own online mode, and only finds players who have them too.
 
 The Xbox 360 Avatar and Mii character assets aren't available, but the game has placeholder assets that are used instead. The Avatar racer uses a generic blue hologram that is supplied with the game. I had to get a bit more creative with the Mii racer, the game includes a body with a custom race suit, but no head. So I used the skull from the electrocution animation and a snazzy unused (I think? there was no material assigned to it) chauffeur hat. Spooky.
 

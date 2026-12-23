@@ -11,6 +11,7 @@
 #include <string.h>
 #include <initializer_list>
 #include "block_online.h"
+#include "online_play.h"
 #include "pad_icons.h"
 #include "pads.h"
 #include "shaders.h"
@@ -24,6 +25,8 @@ struct Config {
     int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo, trackDecals, padIcons;
     float scale, detail;
     int trace, shotEvery;
+    bool online;
+    int rateTest; // seconds between switching the online frame rate on and off, for tests
 } cfg;
 
 wchar_t g_ini[MAX_PATH], g_dir[MAX_PATH];
@@ -69,6 +72,8 @@ void loadConfig() {
     cfg.smoothShadows = iniInt(L"Graphics", L"SmoothShadows", 1);
     cfg.smoothAo = iniInt(L"Graphics", L"SmoothOcclusion", 1);
     cfg.trackDecals = iniInt(L"Graphics", L"FixTrackDecals", 1);
+    cfg.online = iniInt(L"Online", L"Enabled", 0) == 1;
+    cfg.rateTest = iniInt(L"Debug", L"OnlineRateTest", 0);
     cfg.trace = iniInt(L"Debug", L"Trace", 0);
     cfg.shotEvery = iniInt(L"Debug", L"ScreenshotEvery", 0);
 }
@@ -148,11 +153,37 @@ template <class T> T hookVtable(void* obj, int i, T to) {
 double g_noWait = 0.0;    // the game's own Sleep(1) limiter, switched off
 float g_step = 1 / 60.f;  // the camera's frame length while paused
 LARGE_INTEGER g_freq, g_next;
-bool g_vsyncPaces;        // V-Sync already holds the target rate
+UINT g_vsyncHz;           // the rate V-Sync holds, 0 when it's off
+bool g_ratePatched;       // every frame rate patch went in
+
+// Online everyone runs at 60, from hosting or joining until they leave: the physics then takes the game's own steps of
+// 1/60 s on every PC. The player's own rate comes back afterwards. A rate set below 60 stays, as the game's own steps
+// cover it.
+bool g_online;
+int frameRate() { return g_online && (!cfg.fps || cfg.fps > 60) ? 60 : cfg.fps; }
+
+void checkOnline() {
+    static bool first = true;
+    if (first) {
+        first = false;
+        // Handling and animation must be as everyone else's.
+        const bool same = g_ratePatched && !iniInt(L"Debug", L"OwnHandling", 0) && !iniInt(L"Debug", L"OwnAnimation", 0);
+        if (cfg.online && same) online::allow(logf, g_dir);
+        else logf(cfg.online ? "online play: off (the frame rate patch is incomplete or changed)" : "online play: off");
+    }
+    bool now = online::update(logf);
+    if (cfg.rateTest > 0) now = GetTickCount() / 1000 / cfg.rateTest % 2;
+    if (now == g_online) return;
+    const int was = frameRate();
+    g_online = now;
+    g_step = 1.0f / (frameRate() ? frameRate() : 240);
+    logf("online session %s: frame rate %d -> %d", now ? "on" : "over", was, frameRate());
+}
 
 void limitFrameRate() {
-    if (!cfg.fps || g_vsyncPaces) return;
-    LONGLONG period = g_freq.QuadPart / cfg.fps;
+    const int fps = frameRate();
+    if (!fps || (g_vsyncHz && g_vsyncHz <= UINT(fps) + 1)) return;
+    LONGLONG period = g_freq.QuadPart / fps;
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     if (now.QuadPart - g_next.QuadPart > period) g_next = now; // running late: don't try to catch up
@@ -179,8 +210,15 @@ struct AssistRamp {
 } g_assistRamps[] = {{0xb90db0, 0.02f}, {0xb90db4, 0.05f}, {0xb90db8, 0.1f}};
 
 void __thiscall stepWorld(BYTE* world, float dt, int count) {
+    static BYTE* changed; // the world whose step we set, and the game's own step there
+    static float own;
     float& step = *reinterpret_cast<float*>(world + 8);
+    if (count != -1 && changed == world) { // back to 60, for online play
+        step = own;
+        changed = nullptr;
+    }
     if (count == -1 && dt > 0) {
+        if (changed != world) changed = world, own = step;
         count = clampi(int(ceilf(dt * 60 - 0.01f)), 1, 3);
         step = fminf(dt / count, 1 / 60.f);
         *reinterpret_cast<float*>(world + 0x10) = 0; // time left over from the last frame
@@ -192,8 +230,18 @@ void __thiscall stepWorld(BYTE* world, float dt, int count) {
 }
 
 void useRealFrameTime() {
-    if (cfg.fps && cfg.fps <= 60) return;
-    if (DWORD timer = *reinterpret_cast<DWORD*>(0xe9a36c)) *reinterpret_cast<int*>(timer + 0x174) = 0;
+    static DWORD of;
+    static int own;
+    const DWORD timer = *reinterpret_cast<DWORD*>(0xe9a36c);
+    if (!timer) return;
+    int& rounding = *reinterpret_cast<int*>(timer + 0x174);
+    if (frameRate() && frameRate() <= 60) {
+        if (of == timer) rounding = own; // back from a higher rate
+        of = 0;
+        return;
+    }
+    if (of != timer) of = timer, own = rounding;
+    rounding = 0;
 }
 
 // The plane loses a fixed share of its turn rate every physics step, meant for 60 steps a second: rate = (rate + push)
@@ -1158,9 +1206,9 @@ void beforeSwapChain(D3DPRESENT_PARAMETERS* p) {
         D3DDISPLAYMODE m;
         if (SUCCEEDED(g_d3d->GetAdapterDisplayMode(g_adapter, &m))) hz = m.RefreshRate;
     }
-    g_vsyncPaces = p->PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE && hz && cfg.fps && hz <= UINT(cfg.fps) + 1;
+    g_vsyncHz = p->PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE ? hz : 0;
     logf("swap chain %ux%u %s %u Hz, interval %lx, limiter %s", g_realW, g_realH, p->Windowed ? "windowed" : "fullscreen",
-         hz, p->PresentationInterval, !cfg.fps ? "off" : g_vsyncPaces ? "V-Sync" : "own");
+         hz, p->PresentationInterval, !cfg.fps ? "off" : g_vsyncHz && g_vsyncHz <= UINT(cfg.fps) + 1 ? "V-Sync" : "own");
 }
 
 struct Sampler { DWORD min = D3DTEXF_POINT, mip = D3DTEXF_NONE; } g_samplers[16];
@@ -1219,6 +1267,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     if (!g_unpatched) {
         pads::update(logf);
         if (cfg.padIcons) pad_icons::update();
+        checkOnline();
     }
     useRealFrameTime();
     limitFrameRate();
@@ -1478,7 +1527,7 @@ void patchCode() {
         g_unpatched = true;
         return;
     }
-    logf("online play: off");
+    logf("online play: blocked at start");
     g_step = 1.0f / (cfg.fps ? cfg.fps : 240);
     bool ok = redirect(0x443d35, 0x1ddc, 0xab4288, &g_noWait, "limiter 1") &
               redirect(0x443dd1, 0x1ddc, 0xab4288, &g_noWait, "limiter 2") &
@@ -1515,6 +1564,7 @@ void patchCode() {
               redirect(0x7d5948, 0x05d9, 0xb90db8, &g_assistRamps[2].now, "flight assist");
     }
     ok &= patchAnimations();
+    g_ratePatched = ok;
     logf("frame rate %d: %s", cfg.fps, ok ? "ok" : "INCOMPLETE");
 
     detour(0x558b90, reinterpret_cast<void*>(fillDeviceParams), {0x8b, 0x15, 0x28, 0x3e, 0xbc}, "render scale");
