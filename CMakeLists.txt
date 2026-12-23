@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(TransformedPatch VERSION 1.0.0 LANGUAGES C CXX)
+project(TransformedPatch VERSION 0.5.0 LANGUAGES C CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "This is a Windows program. Configure with a preset: cmake --preset release")

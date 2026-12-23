@@ -23,15 +23,16 @@ It has two parts bundled together, though each works without the other:
 - **Transformed Launcher** replaces the game's rather busted `Launcher.exe` (which isn't actually a launcher lol). The new launcher replicates the functionality of the original configuration utility, but with a new, more controller friendly fullscreen UI. It also optionally supports patching and configuring the game with Transformed Fix.
 - **Transformed Fix** is an ASI patch that fixes bugs and enhances the game: unlocked frame rate, supersampling, anisotropic filtering, arbitrary aspect ratio, *much* better shadows and ambient occlusion, full-detail LODs.
 
-## What the launcher does
+## The new launcher
+
+The original game's launcher was pretty broken. Controller support was "handled" using mouse emulation and it's been known to crash on some setups. The new launcher is entirely new, runs at desktop resolution in fullscreen by default and has more traditional controller input. It also contains the patch and Avatar/Mii racer importer.
 
 - **Graphics:** Parity with the original game, the refresh rate stays locked to 60 Hz unless patched with Transformed Fix.
-- **Controls:** Controllers are detected and bound automatically, with button prompts for Xbox, PlayStation and Nintendo layouts. Race controls can be rebound on each controller and the keyboard; menu buttons are the game's own.
-- **Patch:** sets up Transformed Fix, removes or reinstalls it and allows you to configure it.
-- **Racers:** imports Avatar and Mii racers from your own Xbox 360 copy of the game (see below).
-- **Settings:** the game's language, auto launch after a countdown, and the launcher's own window config (fullscreen or windowed).
+- **Controls:** Controllers are detected and bound automatically, with button prompts for Xbox, PlayStation and Nintendo layouts. Race controls can be rebound on each controller and the keyboard; menu buttons cannot be rebound for the moment.
+- **Patch:** sets up Transformed Fix, removes or reinstalls it and allows you to configure it. Additional graphics options are configurable here when Transformed Fix is applied and it contains the option to import Avatar and Mii racers from your own Xbox 360 copy of the game (see below).
+- **Settings:** allows you to configure the game's language, set an auto launch countdown and change the launcher's own window config (fullscreen or windowed).
 
-Mouse cursor, keyboard or a controller works fine (no cursor emulation nonsense). Touch is untested, but *should* work. Let me know!
+Mouse cursor, keyboard or a controller works fine. Touch is untested, but *should* work. Let me know!
 
 ## Install
 
