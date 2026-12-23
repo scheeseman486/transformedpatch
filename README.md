@@ -110,3 +110,7 @@ The first configure downloads SDL3, Dear ImGui, FreeType, libwebp and DXVK into 
 ## Licence
 
 BSD 3-Clause: see [LICENSE](LICENSE). It covers the project's own code only. SEGA's art, DXVK and the third-party material listed in [THIRD_PARTY.md](THIRD_PARTY.md) keep their own terms.
+
+## AI notice
+
+AI was used in development of this project.
