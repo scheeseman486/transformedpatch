@@ -8,16 +8,6 @@ namespace tl::ui {
 
 namespace {
 
-PadFamily familyOfSteamType(const std::string& type) {
-    if (type == "ps5")
-        return PadFamily::PlayStation;
-    if (type.starts_with("ps"))
-        return PadFamily::PlayStation4;
-    if (type.find("switch") != std::string::npos)
-        return PadFamily::Nintendo;
-    return PadFamily::Xbox;
-}
-
 std::string hexModel(std::uint16_t vid, std::uint16_t pid) {
     char buf[16];
     std::snprintf(buf, sizeof buf, "%04x:%04x", vid, pid);
@@ -32,7 +22,7 @@ std::vector<PadView> sdlOnly(const std::vector<SdlPad>& sdl, unsigned launching)
                 continue;
             PadView pv;
             pv.name = s.name;
-            pv.family = s.family;
+            pv.family = s.steamHandle ? throughSteam(s.family) : s.family;
             pv.sdlId = s.id;
             pv.sub = s.steamHandle ? "Steam Input" : "";
             out.push_back(std::move(pv));
@@ -67,16 +57,15 @@ std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector
         const SteamVirtualPad* steam = steamPadFor(dev, scan->steamSlots);
         PadView pv;
         pv.device = d;
+        pv.family = padFamily(dev.vid, dev.pid, steam);  // as the fix decides it in the game
         pv.instance = dev.instance;
         pv.sdlId = s ? s->id : 0;
         if (steam) {
             pv.name = steam->name;
-            pv.family = familyOfSteamType(steam->type);
             pv.sub = "Steam Input";
             pv.model = hexModel(steam->vid, steam->pid);
         } else {
             pv.name = s && !s->name.empty() ? s->name : dev.name;
-            pv.family = s ? s->family : PadFamily::Xbox;
             pv.sub = dev.xinputPath ? "XInput" : "DirectInput";
             pv.model = modelKey(dev);
         }

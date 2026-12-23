@@ -14,12 +14,15 @@ struct SDL_Texture;
 
 namespace tl::ui {
 
+class GlyphImages;
+
 class Painter {
 public:
-    Painter(ImDrawList* dl, float scale) : dl_(dl), s_(scale) {}
+    Painter(ImDrawList* dl, float scale, GlyphImages* glyphs = nullptr) : dl_(dl), s_(scale), glyphs_(glyphs) {}
 
     float scale() const { return s_; }
     ImDrawList* drawList() const { return dl_; }
+    GlyphImages* glyphs() const { return glyphs_; }
     float px(float du) const;  // a length in pixels, unsnapped
     float snap(float du) const;  // a coordinate in pixels, on the pixel grid
 
@@ -50,6 +53,8 @@ public:
     // An icon from its 24-unit grid, drawn `size` du square at (x, y).
     void icon(Icon icon, float x, float y, float size, Color c, float strokeDu24 = 2) const;
     void image(SDL_Texture* tex, Rect r, float alpha = 1) const;
+    // One already at its size in pixels, with its top-left at (x, y) du.
+    void imageAt(SDL_Texture* tex, float x, float y, int pxW, int pxH) const;
 
     void pushClip(Rect r) const;
     void popClip() const;
@@ -57,6 +62,7 @@ public:
 private:
     ImDrawList* dl_;
     float s_;
+    GlyphImages* glyphs_;
 };
 
 } // namespace tl::ui

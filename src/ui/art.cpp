@@ -73,6 +73,16 @@ std::string decodeWebp(std::string_view webp, int w, int h) {
     return st == VP8_STATUS_OK ? pixels : std::string{};
 }
 
+SDL_Texture* premultipliedTexture(SDL_Renderer* r, int w, int h, const std::string& pixels) {
+    SDL_Texture* t = SDL_CreateTexture(r, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (!t)
+        return nullptr;
+    SDL_UpdateTexture(t, nullptr, pixels.data(), w * 4);
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
+    return t;
+}
+
 void ArtImages::init(SDL_Renderer* r, Worker* w, const ArtPack* pack) {
     renderer_ = r;
     worker_ = w;
@@ -108,12 +118,9 @@ void ArtImages::upload(Art a, int w, int h, std::string pixels) {
         s.pending = 0;
     if (pixels.empty())
         return;
-    SDL_Texture* t = SDL_CreateTexture(renderer_, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+    SDL_Texture* t = premultipliedTexture(renderer_, w, h, pixels);
     if (!t)
         return;
-    SDL_UpdateTexture(t, nullptr, pixels.data(), w * 4);
-    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND_PREMULTIPLIED);
-    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_LINEAR);
     if (s.tex)
         SDL_DestroyTexture(s.tex);
     s.tex = t;

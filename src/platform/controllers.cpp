@@ -2,6 +2,7 @@
 
 #include "assets/embedded.h"
 #include "platform/log.h"
+#include "platform/steam_pads.h"
 #include "platform/win.h"
 
 // The GUIDs come from here rather than libdxguid, whose copies clash with SDL's under LTO.
@@ -143,21 +144,6 @@ bool xinputVidPids(std::set<DWORD>& out) {
     return ok;
 }
 
-// Steam passes the file's path as a host path under Proton: "/home/..." is Z:\home\...
-std::vector<SteamVirtualPad> readSteamSlots() {
-    std::wstring path = win::envVar(L"SteamVirtualGamepadInfo");
-    if (path.empty())
-        return {};
-    if (path[0] == L'/') {
-        std::replace(path.begin(), path.end(), L'/', L'\\');
-        path = L"Z:" + path;
-    }
-    std::string text;
-    if (!win::readFile(path, text))
-        return {};
-    return parseSteamVirtualPads(text);
-}
-
 } // namespace
 
 ControllerScan scanControllers() {
@@ -190,7 +176,7 @@ ControllerScan scanControllers() {
     const double t2 = log::sinceStartMs();
     for (PadDevice& p : scan.pads)
         p.xinputPath = xinput.count(MAKELONG(p.vid, p.pid)) != 0;
-    scan.steamSlots = readSteamSlots();
+    scan.steamSlots = readSteamPads();
 
     if (SUCCEEDED(com))
         CoUninitialize();

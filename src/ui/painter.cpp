@@ -204,6 +204,14 @@ void Painter::image(SDL_Texture* tex, Rect r, float alpha) const {
         }
 }
 
+void Painter::imageAt(SDL_Texture* tex, float x, float y, int pxW, int pxH) const {
+    if (!tex)
+        return;
+    const float x0 = snap(x), y0 = snap(y);
+    dl_->AddImage(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(tex))), iv(x0, y0),
+                  iv(x0 + static_cast<float>(pxW), y0 + static_cast<float>(pxH)));
+}
+
 void Painter::pushClip(Rect r) const {
     dl_->PushClipRect(iv(snap(r.x), snap(r.y)), iv(snap(r.r()), snap(r.b())), true);
 }

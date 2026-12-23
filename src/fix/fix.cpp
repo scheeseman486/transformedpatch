@@ -11,6 +11,8 @@
 #include <string.h>
 #include <initializer_list>
 #include "block_online.h"
+#include "pad_icons.h"
+#include "pads.h"
 #include "shaders.h"
 
 namespace {
@@ -19,7 +21,7 @@ namespace {
 
 struct Config {
     bool sideBySide;
-    int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo, trackDecals;
+    int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo, trackDecals, padIcons;
     float scale, detail;
     int trace, shotEvery;
 } cfg;
@@ -56,6 +58,7 @@ void loadConfig() {
     cfg.dpi = iniInt(L"Display", L"DpiAware", 1);
     cfg.scale = iniFloat(L"Graphics", L"RenderScale", 1.0f);
     cfg.scale = !(cfg.scale >= 1.0f) ? 1.0f : cfg.scale > 4.0f ? 4.0f : cfg.scale;
+    cfg.padIcons = iniInt(L"Display", L"ButtonIcons", 1);
     cfg.aniso = clampi(iniInt(L"Graphics", L"AnisotropicFiltering", 16), 0, 16);
     cfg.shadowSize = iniInt(L"Graphics", L"ShadowMapSize", 2048);
     cfg.shadowFar = clampi(iniInt(L"Graphics", L"ShadowDistance", 600), 0, 2000);
@@ -1213,6 +1216,10 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     if (g_bigSurface && back && g_box && g_saved) resolveScaled(dev, back);
     if (back) debugFrame(dev, back);
     drop(back);
+    if (!g_unpatched) {
+        pads::update(logf);
+        if (cfg.padIcons) pad_icons::update();
+    }
     useRealFrameTime();
     limitFrameRate();
     return o_Present(dev, a, b, w, d);
@@ -1220,9 +1227,16 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
 
 HRESULT STDMETHODCALLTYPE CreateTexture(IDirect3DDevice9* dev, UINT w, UINT h, UINT l, DWORD u, D3DFORMAT f, D3DPOOL p,
                                         IDirect3DTexture9** t, HANDLE* s) {
-    if (u & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL))
+    if (cfg.trace && (u & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)))
         logf("target %4ux%-4u levels %u usage %lx format %u (%.4s)", w, h, l, u, f, f > 255 ? (char*)&f : "");
-    return o_CreateTexture(dev, w, h, l, u, f, p, t, s);
+    const HRESULT hr = o_CreateTexture(dev, w, h, l, u, f, p, t, s);
+    if (cfg.padIcons && SUCCEEDED(hr)) pad_icons::created(*t, w, h, f, p);
+    return hr;
+}
+
+HRESULT(STDMETHODCALLTYPE* o_SetTexture)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
+HRESULT STDMETHODCALLTYPE SetTexture(IDirect3DDevice9* dev, DWORD stage, IDirect3DBaseTexture9* t) {
+    return o_SetTexture(dev, stage, pad_icons::pick(dev, t));
 }
 
 HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, HWND w, DWORD fl, D3DPRESENT_PARAMETERS* p,
@@ -1243,7 +1257,8 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, H
     set(o_Present, 17, Present);
     set(o_GetBackBuffer, 18, GetBackBuffer);
     if (cfg.aniso > 1) set(o_SetSamplerState, 69, SetSamplerState);
-    if (cfg.trace) set(o_CreateTexture, 23, CreateTexture);
+    if (cfg.trace || cfg.padIcons) set(o_CreateTexture, 23, CreateTexture);
+    if (cfg.padIcons) set(o_SetTexture, 65, SetTexture);
     setupDevice(dev, mine.BackBufferFormat);
     return hr;
 }
@@ -1589,6 +1604,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (cfg.dpi) beDpiAware();
     o_GetFolder = reinterpret_cast<decltype(o_GetFolder)>(hookImport("SHGetFolderPathW", reinterpret_cast<void*>(hkGetFolder)));
     o_Direct3DCreate9 = reinterpret_cast<decltype(o_Direct3DCreate9)>(hookImport("Direct3DCreate9", reinterpret_cast<void*>(hkDirect3DCreate9)));
+    if (cfg.padIcons) pad_icons::install(logf);
     logf("hooks: settings %p, d3d9 %p", (void*)o_GetFolder, (void*)o_Direct3DCreate9);
     return TRUE;
 }

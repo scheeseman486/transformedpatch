@@ -1,4 +1,4 @@
-# Fonts, the controller database, the grid plugin, Transformed Fix and every licence text, built
+# Fonts, PlayStation glyphs, the controller database, the grid plugin, Transformed Fix and every licence text, built
 # into the exe as zlib streams by tools/assets/embed.py. The project's own licence comes first in the list,
 # then licenses/*.txt in name order, each named after its file.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -15,6 +15,13 @@ function(tl_embed_assets out)
   list(APPEND fonts "${CMAKE_SOURCE_DIR}/assets/gamecontrollerdb-windows.txt")
   list(APPEND args --asset gamecontrollerdb.txt "${CMAKE_SOURCE_DIR}/assets/gamecontrollerdb-windows.txt")
   list(APPEND deps ${fonts})
+  file(GLOB glyphs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/assets/glyphs/*.webp")
+  list(SORT glyphs)
+  foreach(f IN LISTS glyphs)
+    cmake_path(GET f FILENAME n)
+    list(APPEND args --asset "glyphs/${n}" "${f}")
+  endforeach()
+  list(APPEND deps ${glyphs})
   # The character grid plugin, a build output.
   list(APPEND args --asset gridext.asi "$<TARGET_FILE:gridext>")
   list(APPEND deps gridext)

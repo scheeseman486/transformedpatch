@@ -53,6 +53,7 @@ add_library(tl_core STATIC
   src/core/options.cpp
   src/core/gamepad_db.cpp
   src/core/binder.cpp
+  src/core/pad_identity.cpp
   src/core/players.cpp)
 target_include_directories(tl_core PUBLIC src)
 target_link_libraries(tl_core PRIVATE tinyxml2)
@@ -74,10 +75,15 @@ target_link_options(gridext PRIVATE -s)
 set(fx "${CMAKE_SOURCE_DIR}/src/fix")
 add_library(fix_loader SHARED src/fix/loader.cpp src/fix/loader.def)
 set_target_properties(fix_loader PROPERTIES OUTPUT_NAME d3d9)
-add_library(fix SHARED src/fix/fix.cpp "${CMAKE_BINARY_DIR}/generated/shaders.h")
+# The launcher's own pad recognition goes into the fix too, so both see a pad the same way.
+add_library(fix SHARED src/fix/fix.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
+  src/core/pad_identity.cpp src/platform/steam_pads.cpp
+  "${CMAKE_BINARY_DIR}/generated/shaders.h")
 set_target_properties(fix PROPERTIES OUTPUT_NAME TransformedFix SUFFIX ".asi")
-target_include_directories(fix PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_include_directories(fix PRIVATE src "${CMAKE_BINARY_DIR}/generated")
 target_compile_options(fix PRIVATE -mstackrealign)
+set_source_files_properties(src/fix/icon_sheet.cpp PROPERTIES OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/fix/pad_icons.bin"
+  COMPILE_OPTIONS "-Wa,-I,${CMAKE_SOURCE_DIR}/assets/fix")
 foreach(t fix_loader fix)
   set_target_properties(${t} PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/fix"
     INTERPROCEDURAL_OPTIMIZATION OFF)
@@ -109,6 +115,10 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/shaders.h"
 
 # Third-party libraries and the files built into the exe.
 include(cmake/deps.cmake)
+# SDL's controller table, for core/pad_identity.cpp.
+foreach(t tl_core fix)
+  target_include_directories(${t} SYSTEM PRIVATE "${sdl3_SOURCE_DIR}/src")
+endforeach()
 include(cmake/embed_assets.cmake)
 tl_embed_assets("${CMAKE_BINARY_DIR}/generated/assets.cpp")
 
@@ -123,6 +133,7 @@ add_library(tl_win STATIC
   src/platform/log.cpp
   src/platform/process.cpp
   src/platform/controllers.cpp
+  src/platform/steam_pads.cpp
   src/app/profile.cpp
   src/app/fix_install.cpp
   src/launch/game_launcher.cpp

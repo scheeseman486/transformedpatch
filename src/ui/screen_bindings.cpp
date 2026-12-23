@@ -33,7 +33,7 @@ const Row kRace[] = {
     {"Roll left", false, action::RollLeft},     {"Roll right", false, action::RollRight},
     {"Flip forward", false, action::FlipForward}, {"Flip back", false, action::FlipBack},
 };
-// The menus' buttons (MenuButton order): the Xbox glyph the game's prompts show, and
+// The menus' buttons (MenuButton order): what the game's prompts show, by Xbox position, and
 // what it's for where that isn't obvious.
 const Btn kMenuGlyphs[kMenuButtons] = {Btn::South, Btn::East, Btn::West, Btn::North,
                                        Btn::LB,    Btn::RB,   Btn::View, Btn::Menu};
@@ -215,11 +215,13 @@ public:
         p.text(Font::SemiBold, 15, x + 18, y, col::Subtle, "GAME SHOWS", 0.1f, kHeadH);
         const float cx = x + std::round(w * 0.52f);
         p.text(Font::SemiBold, 15, cx, y, col::Subtle, "PRESS", 0.1f, kHeadH);
+        // The fix draws Player 1's own buttons for every player, unless it or its icons are off.
+        const PadFamily shown = c_.st.profile->padPrompts() ? c_.st.pads.front().family : PadFamily::Xbox;
         float ry = y + kHeadH;
         for (int i = 0; i < kMenuButtons; ++i) {
             const Rect rr{x, ry, w, kRowH};
             p.fill({x, ry - 1, w, 1}, col::RowEdge);
-            const float gw = drawGlyph(p, kMenuGlyphs[i], PadFamily::Xbox, rr.x + 18, rr.cy() - 18, 36);
+            const float gw = drawGlyph(p, kMenuGlyphs[i], shown, rr.x + 18, rr.cy() - 18, 36);
             if (const char* label = kMenuLabels[i])
                 p.text(Font::Medium, 17, rr.x + 18 + gw + 12, rr.y, col::Navy, label, 0, kRowH);
             const auto& src = pad_->bind.menuSrc[static_cast<std::size_t>(i)];

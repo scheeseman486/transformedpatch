@@ -112,6 +112,7 @@ PatchSettings readPatchSettings(std::string_view text) {
     if (s.frameRate)
         s.frameRate = std::max(s.frameRate, 30);
     flag("Display", "DpiAware", s.dpiAware);
+    flag("Display", "ButtonIcons", s.buttonIcons);
     s.renderScale = std::clamp(number(text, "Graphics", "RenderScale").value_or(s.renderScale), 1.0f, 4.0f);
     whole("Graphics", "AnisotropicFiltering", s.anisotropic, 0, 16);
     whole("Graphics", "ShadowMapSize", s.shadowMapSize, 1024, 4096);
@@ -135,6 +136,7 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     put("Patch", "Enabled", n(was.enabled), n(now.enabled));
     put("Display", "FrameRate", n(was.frameRate), n(now.frameRate));
     put("Display", "DpiAware", n(was.dpiAware), n(now.dpiAware));
+    put("Display", "ButtonIcons", n(was.buttonIcons), n(now.buttonIcons));
     put("Graphics", "RenderScale", was.renderScale, now.renderScale);
     put("Graphics", "AnisotropicFiltering", n(was.anisotropic), n(now.anisotropic));
     put("Graphics", "ShadowMapSize", n(was.shadowMapSize), n(now.shadowMapSize));

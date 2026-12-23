@@ -22,6 +22,7 @@ struct PatchSettings {
     int splitScreenLayout = 0;  // two players; 0: one above the other, 1: side by side
     bool fixTrackDecals = true;  // marks on the track wait for their lap
     bool dpiAware = true;
+    bool buttonIcons = true;  // the game's prompts follow Player 1's pad; off: always Xbox
 
     friend bool operator==(const PatchSettings&, const PatchSettings&) = default;
 };

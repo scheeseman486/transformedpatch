@@ -4,6 +4,7 @@
 
 #include "core/binder.h"
 #include "core/controller_config.h"
+#include "core/pad_identity.h"
 
 #include <cstdint>
 #include <string>
@@ -12,20 +13,7 @@
 
 namespace tl {
 
-// One slot of Steam's SteamVirtualGamepadInfo file: the real pad behind a virtual one.
-struct SteamVirtualPad {
-    int slot = -1;
-    std::string name;  // "PlayStation 4 Controller"
-    std::uint16_t vid = 0, pid = 0;
-    std::string type;  // "ps4", "xboxone", "switch_pro", "unknown"
-};
-std::vector<SteamVirtualPad> parseSteamVirtualPads(std::string_view text);
-
-// The NN of "IG_NN" in a device path (hex), or -1.
-int igSlotFromPath(std::string_view path);
-
-// Steam Input's virtual pads show up to the game as Xbox 360 pads with "IG_NN" paths;
-// slot N of SteamVirtualGamepadInfo is IG_(N+1). Null if `d` isn't one.
+// Null if `d` isn't one of Steam Input's virtual pads (core/pad_identity.h).
 const SteamVirtualPad* steamPadFor(const PadDevice& d, const std::vector<SteamVirtualPad>& slots);
 
 // What the Controls card says about a pad (docs/PLAN.md §5, point 4).

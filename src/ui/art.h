@@ -59,5 +59,7 @@ private:
 
 // Decodes WebP to premultiplied RGBA at w × h. Empty on failure.
 std::string decodeWebp(std::string_view webp, int w, int h);
+// A texture of such pixels. Null on failure.
+SDL_Texture* premultipliedTexture(SDL_Renderer* r, int w, int h, const std::string& pixels);
 
 } // namespace tl::ui

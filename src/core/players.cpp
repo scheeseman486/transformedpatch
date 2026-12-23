@@ -6,81 +6,8 @@
 
 namespace tl {
 
-namespace {
-
-std::string_view trim(std::string_view s) {
-    while (!s.empty() && (s.front() == ' ' || s.front() == '\t'))
-        s.remove_prefix(1);
-    while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r'))
-        s.remove_suffix(1);
-    return s;
-}
-
-std::uint16_t parseHex16(std::string_view s) {
-    if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
-        s.remove_prefix(2);
-    unsigned v = 0;
-    std::from_chars(s.data(), s.data() + s.size(), v, 16);
-    return static_cast<std::uint16_t>(v);
-}
-
-char lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
-
-} // namespace
-
-std::vector<SteamVirtualPad> parseSteamVirtualPads(std::string_view text) {
-    std::vector<SteamVirtualPad> out;
-    std::size_t pos = 0;
-    while (pos < text.size()) {
-        std::size_t end = text.find('\n', pos);
-        if (end == std::string_view::npos)
-            end = text.size();
-        const std::string_view line = trim(text.substr(pos, end - pos));
-        pos = end + 1;
-        if (line.size() > 6 && line.front() == '[' && line.back() == ']' && line.substr(1, 5) == "slot ") {
-            SteamVirtualPad p;
-            const std::string_view n = trim(line.substr(6, line.size() - 7));
-            std::from_chars(n.data(), n.data() + n.size(), p.slot);
-            out.push_back(std::move(p));
-            continue;
-        }
-        const std::size_t eq = line.find('=');
-        if (out.empty() || eq == std::string_view::npos)
-            continue;
-        const std::string_view key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
-        SteamVirtualPad& p = out.back();
-        if (key == "name")
-            p.name = std::string(value);
-        else if (key == "VID")
-            p.vid = parseHex16(value);
-        else if (key == "PID")
-            p.pid = parseHex16(value);
-        else if (key == "type")
-            p.type = std::string(value);
-    }
-    std::erase_if(out, [](const SteamVirtualPad& p) { return p.slot < 0; });
-    return out;
-}
-
-int igSlotFromPath(std::string_view path) {
-    for (std::size_t i = 0; i + 5 <= path.size(); ++i) {
-        if (lower(path[i]) != 'i' || lower(path[i + 1]) != 'g' || path[i + 2] != '_')
-            continue;
-        unsigned v = 0;
-        const auto r = std::from_chars(path.data() + i + 3, path.data() + i + 5, v, 16);
-        if (r.ec == std::errc{} && r.ptr == path.data() + i + 5)
-            return static_cast<int>(v);
-    }
-    return -1;
-}
-
 const SteamVirtualPad* steamPadFor(const PadDevice& d, const std::vector<SteamVirtualPad>& slots) {
-    if (d.vid != 0x045e || d.pid != 0x028e || d.igSlot < 1)
-        return nullptr;
-    for (const SteamVirtualPad& s : slots)
-        if (s.slot == d.igSlot - 1)
-            return &s;
-    return nullptr;
+    return steamPadFor(d.vid, d.pid, d.igSlot, slots);
 }
 
 PadWarnings warningsFor(const PadDevice& d, const BindResult& r, bool wmiWorks) {

@@ -31,6 +31,8 @@ struct Profile {
     PatchSettings patchSaved;  // as last read or written
     bool patchDirty = false;
     bool patchActive() const { return patchInstalled && patch.enabled; }
+    // Whether the game's prompts show Player 1's own buttons, not always the Xbox ones.
+    bool padPrompts() const { return patchActive() && patch.buttonIcons; }
 };
 
 // Reads launcher.ini and settings.xml. Never writes.

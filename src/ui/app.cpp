@@ -54,7 +54,7 @@ PadFamily familyOf(SDL_GamepadType t) {
     }
 }
 
-// --page for screenshots: "graphics", optionally with ":pad", ":keys", ":ps", ":ps4", ":nintendo",
+// --page for screenshots: "graphics", optionally with ":pad", ":keys", ":ps", ":ps4", ":nintendo", ":nintendosteam",
 // ":demo" (sample controllers) and ":p2" to ":p4" (whose Bindings).
 struct PageSpec {
     Page page = Page::Main;
@@ -86,6 +86,7 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "ps") ps.family = PadFamily::PlayStation;
         else if (t == "ps4") ps.family = PadFamily::PlayStation4;
         else if (t == "nintendo") ps.family = PadFamily::Nintendo;
+        else if (t == "nintendosteam") ps.family = PadFamily::NintendoSteam;
         else if (t == "demo") ps.demo = true;
         else if (t == "countdown") ps.counting = true;
         else if (t == "listening") ps.listening = true;
@@ -196,6 +197,7 @@ private:
     Worker worker_;
     ArtPack pack_;
     ArtImages art_;
+    GlyphImages glyphImages_;
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
     Viewport v_;
@@ -299,6 +301,7 @@ void App::shutdown() {
     }
     worker_.stop();
     art_.shutdown();
+    glyphImages_.shutdown();
     if (renderer_) {
         ImGui_ImplSDLRenderer3_Shutdown();
         ImGui::DestroyContext();
@@ -1110,7 +1113,8 @@ void App::frame() {
     ImGui_ImplSDLRenderer3_NewFrame();
     ImGui::NewFrame();
 
-    Painter painter(ImGui::GetBackgroundDrawList(), v_.s);
+    glyphImages_.beginFrame(v_.s);
+    Painter painter(ImGui::GetBackgroundDrawList(), v_.s, &glyphImages_);
     if (import_)
         st_.racers.progress = import_->progress.done.load();
     if (st_.racers.popover()) {
@@ -1343,6 +1347,7 @@ int App::screenshot() {
     initImGui();
     pack_.load(prof_.paths.artPack());
     art_.init(renderer_, nullptr, &pack_);
+    glyphImages_.init(renderer_);
     art_.setSynchronous(true);
     st_.page = ps.page;
     st_.licencesOpen = ps.licences;
@@ -1390,6 +1395,7 @@ int App::screenshot() {
     if (shot && shot != soft)
         SDL_DestroySurface(shot);
     art_.shutdown();
+    glyphImages_.shutdown();
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui::DestroyContext();
     SDL_DestroyRenderer(renderer_);
@@ -1420,6 +1426,7 @@ int App::run() {
     initImGui();
     pack_.load(prof_.paths.artPack());
     art_.init(renderer_, &worker_, &pack_);
+    glyphImages_.init(renderer_);
     startBackgroundWork();
 
     // The first frame decodes the art on the spot, so the window never shows without it.

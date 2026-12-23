@@ -146,8 +146,8 @@ std::string diagnosticsReport(const Profile& profile) {
         const ui::PadView& v = views[i];
         const PadDevice& d = scan.pads[static_cast<std::size_t>(v.device)];
         const auto mapping = findMapping(db, d.vid, d.pid);
-        t.line("Player %u: %s (%s); %s; layout %s", static_cast<unsigned>(i + 1), v.name.c_str(), v.sub.c_str(),
-               tableName(v.bind.table),
+        t.line("Player %u: %s (%s); %s buttons; %s; layout %s", static_cast<unsigned>(i + 1), v.name.c_str(), v.sub.c_str(),
+               padFamilyName(v.family), tableName(v.bind.table),
                d.xinputPath ? "XInput" : d.igPath ? "Xbox 360 DirectInput" : mapping ? mapping->guid.c_str() : "unknown");
         if (!v.warning.empty())
             t.line("  Warning: %s", v.warning.c_str());

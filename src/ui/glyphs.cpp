@@ -1,27 +1,24 @@
 #include "ui/glyphs.h"
 
+#include "assets/embedded.h"
+#include "ui/art.h"
+
+#include <SDL3/SDL.h>
+
 #include <algorithm>
+#include <cmath>
 
 namespace tl::ui {
 
 namespace {
 
+bool isNintendo(PadFamily f) { return f == PadFamily::Nintendo || f == PadFamily::NintendoSteam; }
 bool isPlayStation(PadFamily f) { return f == PadFamily::PlayStation || f == PadFamily::PlayStation4; }
 
 const char* pillText(Btn b, PadFamily f) {
     switch (f) {
-    case PadFamily::PlayStation:
-    case PadFamily::PlayStation4:
-        switch (b) {
-        case Btn::LB: return "L1";
-        case Btn::RB: return "R1";
-        case Btn::LT: return "L2";
-        case Btn::RT: return "R2";
-        case Btn::View: return f == PadFamily::PlayStation ? "CREATE" : "SHARE";
-        case Btn::Menu: return "OPTIONS";
-        default: return "";
-        }
     case PadFamily::Nintendo:
+    case PadFamily::NintendoSteam:
         switch (b) {
         case Btn::LB: return "L";
         case Btn::RB: return "R";
@@ -30,7 +27,7 @@ const char* pillText(Btn b, PadFamily f) {
         case Btn::View: return "\xE2\x88\x92";  // minus sign
         default: return "";
         }
-    case PadFamily::Xbox:
+    default:
         switch (b) {
         case Btn::LB: return "LB";
         case Btn::RB: return "RB";
@@ -40,13 +37,44 @@ const char* pillText(Btn b, PadFamily f) {
         default: return "";
         }
     }
-    return "";
 }
 
-bool isPill(Btn b, PadFamily f) {
+// A picture's file and its box's width for a height of 40 du. The art overhangs the box by
+// kArtPad on every side, for its shadow.
+struct Picture {
+    const char* name;
+    float width;
+};
+constexpr float kArtPad = 5;
+
+Picture pictureOf(Btn b, PadFamily f) {
+    switch (b) {
+    case Btn::South: return {"cross", 40};
+    case Btn::East: return {"circle", 40};
+    case Btn::West: return {"square", 40};
+    case Btn::North: return {"triangle", 40};
+    case Btn::LB: return {"L1", 62};
+    case Btn::RB: return {"R1", 62};
+    case Btn::LT: return {"L2", 32};
+    case Btn::RT: return {"R2", 32};
+    case Btn::Menu: return {"options", 44};
+    case Btn::View: return {f == PadFamily::PlayStation ? "create" : "share", 44};
+    case Btn::LS: return {"LS", 40};
+    case Btn::RS: return {"RS", 40};
+    case Btn::Dpad: return {"dpad", 40};
+    case Btn::DpadH: return {"dpad_lr", 40};
+    case Btn::DpadV: return {"dpad_ud", 40};
+    case Btn::DpadL: return {"dpad_left", 40};
+    case Btn::DpadR: return {"dpad_right", 40};
+    case Btn::DpadU: return {"dpad_up", 40};
+    case Btn::DpadD: return {"dpad_down", 40};
+    }
+    return {"cross", 40};
+}
+
+bool isPill(Btn b) {
     switch (b) {
     case Btn::LB: case Btn::RB: case Btn::LT: case Btn::RT: case Btn::View: return true;
-    case Btn::Menu: return isPlayStation(f);
     default: return false;
     }
 }
@@ -55,8 +83,33 @@ bool isDpad(Btn b) { return b >= Btn::Dpad; }
 
 } // namespace
 
+void GlyphImages::shutdown() {
+    for (auto& [key, tex] : textures_)
+        SDL_DestroyTexture(tex);
+    textures_.clear();
+}
+
+void GlyphImages::beginFrame(float scale) {
+    if (scale != scale_)
+        shutdown();
+    scale_ = scale;
+}
+
+SDL_Texture* GlyphImages::get(const char* name, int pxW, int pxH) {
+    const auto [it, isNew] = textures_.try_emplace({name, pxH}, nullptr);
+    if (!isNew)
+        return it->second;
+    std::string& webp = files_[name];
+    if (webp.empty())
+        webp = unpackAsset("glyphs/" + std::string(name) + ".webp");
+    const std::string px = decodeWebp(webp, pxW, pxH);
+    return it->second = px.empty() ? nullptr : premultipliedTexture(renderer_, pxW, pxH, px);
+}
+
 float glyphWidth(const Painter& p, Btn b, PadFamily f, float height) {
-    if (!isPill(b, f))
+    if (isPlayStation(f))
+        return pictureOf(b, f).width * height / 40;
+    if (!isPill(b))
         return height;
     const float k = height / 40;
     const float w = p.textWidth(Font::Bold, 15 * k, pillText(b, f), 0.04f) + 24 * k;
@@ -76,8 +129,16 @@ float drawKey(const Painter& p, const std::string& label, float x, float y, floa
 
 float drawGlyph(const Painter& p, Btn b, PadFamily f, float x, float y, float h) {
     const float k = h / 40;
+    if (isPlayStation(f)) {
+        const Picture pic = pictureOf(b, f);
+        const int w = std::max(1, static_cast<int>(std::lround(p.px((pic.width + 2 * kArtPad) * k))));
+        const int t = std::max(1, static_cast<int>(std::lround(p.px((40 + 2 * kArtPad) * k))));
+        if (p.glyphs())
+            p.imageAt(p.glyphs()->get(pic.name, w, t), x - kArtPad * k, y - kArtPad * k, w, t);
+        return pic.width * k;
+    }
     const Vec c{x + h / 2, y + h / 2};
-    if (isPill(b, f)) {
+    if (isPill(b)) {
         const float w = glyphWidth(p, b, f, h);
         p.fill({x, y, w, h}, col::GlyphBg, 10 * k);
         p.textIn({x, y, w, h}, Font::Bold, 15 * k, col::GlyphInk, pillText(b, f), 0.5f, 0.04f);
@@ -114,7 +175,7 @@ float drawGlyph(const Painter& p, Btn b, PadFamily f, float x, float y, float h)
         return h;
     }
     if (b == Btn::Menu) {
-        if (f == PadFamily::Nintendo) {
+        if (isNintendo(f)) {
             p.textIn({x, y, h, h}, Font::Bold, 20 * k, col::GlyphInk, "+", 0.5f);
         } else {  // Xbox menu: three lines
             for (float gy : {15.0f, 20.0f, 25.0f})
@@ -124,29 +185,12 @@ float drawGlyph(const Painter& p, Btn b, PadFamily f, float x, float y, float h)
     }
     // Face buttons.
     const int face = static_cast<int>(b);  // South, East, West, North
-    if (isPlayStation(f)) {
-        switch (b) {
-        case Btn::South:
-            p.line(at(13, 13), at(27, 27), Color(0x8FB8FF), 3 * k);
-            p.line(at(27, 13), at(13, 27), Color(0x8FB8FF), 3 * k);
-            break;
-        case Btn::East: p.circleRing(c, 8 * k, Color(0xFF8A9A), 3 * k); break;
-        case Btn::West: p.border({x + 11 * k, y + 11 * k, 18 * k, 18 * k}, Color(0xF7A6D6), 3 * k, 3 * k); break;
-        default: {  // North: triangle
-            const Vec t[3] = {at(20, 11.5f), at(29, 27), at(11, 27)};
-            for (int i = 0; i < 3; ++i)
-                p.line(t[i], t[(i + 1) % 3], Color(0x4FD8BE), 3 * k);
-            break;
-        }
-        }
-        return h;
-    }
     static const char* const kXbox[] = {"A", "B", "X", "Y"};
     static const char* const kNintendo[] = {"B", "A", "Y", "X"};
     static const Color kXboxColors[] = {Color(0x6BD36B), Color(0xFF7B72), Color(0x62A8FF), Color(0xFFD34D)};
     const bool xbox = f == PadFamily::Xbox;
     p.textIn({x, y, h, h}, Font::Bold, 20 * k, xbox ? kXboxColors[face] : col::GlyphInk,
-             xbox ? kXbox[face] : kNintendo[face], 0.5f);
+             f == PadFamily::Nintendo ? kNintendo[face] : kXbox[face], 0.5f);
     return h;
 }
 
