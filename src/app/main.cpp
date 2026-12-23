@@ -1,0 +1,150 @@
+// Transformed Launcher: entry point and the headless commands (docs/PLAN.md §3).
+
+#include "app/profile.h"
+#include "app/report.h"
+#include "assets/embedded.h"
+#include "core/options.h"
+#include "launch/game_launcher.h"
+#include "platform/controllers.h"
+#include "platform/display.h"
+#include "platform/log.h"
+#include "platform/paths.h"
+#include "platform/process.h"
+#include "platform/win.h"
+#include "ui/app.h"
+#include "ui/pads.h"
+
+#include <shellapi.h>
+
+#include <cstdio>
+
+namespace {
+
+// A GUI exe has no console of its own: print to the parent's, unless output is already
+// redirected (a pipe, a file, or Wine's terminal).
+void useParentConsole() {
+    if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) != FILE_TYPE_UNKNOWN)
+        return;
+    if (AttachConsole(ATTACH_PARENT_PROCESS))
+        std::freopen("CONOUT$", "w", stdout);
+}
+
+void openLog(const tl::Paths& paths) {
+    tl::win::ensureDir(paths.sartDir);
+    tl::log::open(paths.logFile());
+}
+
+// controllers.xml for the pads connected now, in the default player order.
+std::string controllersNow(const tl::Profile& profile) {
+    const tl::ControllerScan scan = tl::scanControllers();
+    const auto views =
+        tl::ui::buildPadViews(&scan, {}, 0, profile.ini, tl::controllerDatabase(profile.paths.exeDir));
+    for (std::size_t i = 0; i < views.size(); ++i)
+        tl::log::write("player %u: %s%s%s", static_cast<unsigned>(i + 1), views[i].name.c_str(),
+                       views[i].limited ? " (limited)" : "", views[i].bind.layoutKnown ? "" : " (unknown layout)");
+    return tl::ui::controllersXmlFor(views, profile);
+}
+
+// Steam's install script runs `Launcher.exe Default` once. It writes the recommended
+// profile only when there's no settings.xml yet, and always exits 0.
+int runDefault(const tl::Options& opts) {
+    const tl::Paths paths = tl::findPaths(opts.gameDir);
+    openLog(paths);
+    if (tl::win::fileExists(paths.settingsXml())) {
+        tl::log::write("Default: settings.xml exists; nothing to do");
+        return 0;
+    }
+    tl::Profile profile = tl::loadProfile(paths);
+    tl::applyFirstRun(profile, tl::desktopMode(), tl::enumerateAdapters());
+    if (!tl::saveProfile(profile))
+        tl::log::write("Default: couldn't save the profile");
+    if (!tl::win::fileExists(paths.controllersXml()) &&
+        !tl::win::writeFileAtomic(paths.controllersXml(), controllersNow(profile)))
+        tl::log::write("Default: couldn't write controllers.xml");
+    return 0;
+}
+
+// --report: the diagnostics report, printed and saved as Documents\SART\launcher-report.txt.
+int runReport(const tl::Options& opts) {
+    useParentConsole();
+    const tl::Paths paths = tl::findPaths(opts.gameDir);
+    openLog(paths);
+    const tl::Profile profile = tl::loadProfile(paths);
+    const std::string report = tl::diagnosticsReport(profile);
+    std::fwrite(report.data(), 1, report.size(), stdout);
+    const std::wstring file = paths.sartDir + L"\\launcher-report.txt";
+    if (tl::win::writeFileAtomic(file, report))
+        std::printf("\r\nSaved as %s\r\n", tl::win::u8(file).c_str());
+    std::fflush(stdout);
+    return 0;
+}
+
+// Once the game is started and the window is gone, the launcher stays a few seconds,
+// unseen, to log a game that quits at once (and how). Proton keeps the session open for
+// the game either way.
+constexpr unsigned kWatchGameMs = 10000;
+
+// No command: the launcher window.
+int runUiCommand(const tl::Options& opts) {
+    const tl::Paths paths = tl::findPaths(opts.gameDir);
+    openLog(paths);
+    tl::Profile profile = tl::loadProfile(paths);
+    const int rc = tl::ui::runUi(profile, opts);
+    tl::watchGame(kWatchGameMs);
+    return rc;
+}
+
+// --launch: no window. Writes the configs and starts the game.
+int runLaunch(const tl::Options& opts) {
+    const tl::Paths paths = tl::findPaths(opts.gameDir);
+    openLog(paths);
+    tl::Profile profile = tl::loadProfile(paths);
+    if (profile.firstRun || !profile.settingsExisted) {
+        const auto adapters = tl::enumerateAdapters();
+        tl::applyFirstRun(profile, tl::desktopMode(), adapters);
+    }
+    tl::LaunchRequest req;
+    req.gameArgs = opts.gameArgs;
+    req.controllersXml = controllersNow(profile);
+    std::string error;
+    if (!tl::launchGame(profile, req, error)) {
+        tl::log::write("--launch failed: %s", error.c_str());
+        MessageBoxW(nullptr, tl::win::wide(error).c_str(), L"Transformed Launcher", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    tl::watchGame(kWatchGameMs);
+    return 0;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::vector<std::wstring> args;
+    for (int i = 1; i < argc; ++i)
+        args.emplace_back(argv[i]);
+    LocalFree(argv);
+    const tl::Options opts = tl::parseOptions(args);
+
+    switch (opts.command) {
+    case tl::Command::Version:
+        useParentConsole();
+        std::printf("Transformed Launcher %s\n", TL_VERSION);
+        return 0;
+    case tl::Command::Licenses:
+        useParentConsole();
+        for (const auto& [name, text] : tl::licenseTexts())
+            std::printf("== %s ==\n\n%s\n", name.c_str(), text.c_str());
+        return 0;
+    case tl::Command::Default:
+        return runDefault(opts);
+    case tl::Command::Launch:
+        return runLaunch(opts);
+    case tl::Command::Ui:
+        return runUiCommand(opts);
+    case tl::Command::Report:
+        return runReport(opts);
+    }
+    return 0;
+}

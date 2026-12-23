@@ -1,0 +1,26 @@
+Transformed Fix for Sonic & All-Stars Racing Transformed (Steam)
+
+Install
+  Copy everything here into the folder with ASN_App_PcDx9_Final.exe.
+  Settings are in TransformedFix.ini, or on the Patch page of Transformed Launcher.
+  On Linux, Proton needs no launch options.
+
+Remove
+  Delete d3d9.dll, the dxvk folder and every file whose name starts with TransformedFix.
+  The game's own files are never changed.
+
+Files
+  d3d9.dll             loads the fix, then DXVK (Windows) or Proton's own DXVK
+  TransformedFix.asi   the fix
+  dxvk\d3d9.dll        DXVK, used on Windows only
+
+Frame rate
+  Physics and car handling keep their normal speed above 60.
+
+Online
+  Online play is always off while the fix is on: playing others with a changed game risks a VAC ban.
+  To play online, switch the fix off (Enabled=0 under [Patch]), and the Avatar and Mii racers too
+  if you added them with Transformed Launcher.
+
+If something goes wrong
+  See TransformedFix.log beside the game.

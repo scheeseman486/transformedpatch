@@ -1,0 +1,111 @@
+# Transformed Patch
+
+A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unofficial: not affiliated with SEGA or Sumo Digital.
+
+- **A modern launcher** with better controller support and configurability.
+- **Ultrawide support** minimizing graphical garbage at the sides and expanding UI graphics where appropriate.
+- **Vertically split 2-player split-screen** for use with Ultrawide.
+- **Unlocked framerate** without breaking vehicle handling.
+- **High resolution shadowmaps** up to 4x (4096x4096).
+- **Increased shadow draw distance** up to a 10x increase, when at max it's effectively impossible to see any shadow boundary. Rogue's Landing looks gorgeous.
+- **Enhanced shadow and ambient occlusion filtering** eliminating grainy shadows.
+- **Smoother shadow fade** eliminating the obvious shadow cut-off boundary.
+- **Seriously, shadows look so much better now** oh my god.
+- **Full LOD at all distances**
+- **Application native supersampling** FXAA remains but if you have the GPU horsepower, this cleans up aliasing substantially.
+- **WiiU Mii and Xbox 360 Avatar racers added to the roster** requires a copy of the Xbox 360 version. Doesn't overwrite existing racers.
+- **A few other smaller fixes here and there** like explicit support for anisotropic filtering and full detail split-screen.
+
+You need a legally owned copy of the game on Steam. Transformed Patch contains no game code or game data.
+
+It has two parts bundled together, though each works without the other:
+
+- **Transformed Launcher** replaces the game's rather busted `Launcher.exe` (which isn't actually a launcher lol). The new launcher replicates the functionality of the original configuration utility, but with a new, more controller friendly fullscreen UI. It also optionally supports patching and configuring the game with Transformed Fix.
+- **Transformed Fix** is an ASI patch that fixes bugs and enhances the game: unlocked frame rate, supersampling, anisotropic filtering, arbitrary aspect ratio, *much* better shadows and ambient occlusion, full-detail LODs.
+
+## What the launcher does
+
+- **Graphics:** Parity with the original game, the refresh rate stays locked to 60 Hz unless patched with Transformed Fix.
+- **Controls:** Controllers are detected and bound automatically, with button prompts for Xbox, PlayStation and Nintendo layouts. Race controls can be rebound on each controller and the keyboard; menu buttons are the game's own.
+- **Patch:** sets up Transformed Fix, removes or reinstalls it and allows you to configure it.
+- **Racers:** imports Avatar and Mii racers from your own Xbox 360 copy of the game (see below).
+- **Settings:** the game's language, auto launch after a countdown, and the launcher's own window config (fullscreen or windowed).
+
+Mouse cursor, keyboard or a controller works fine (no cursor emulation nonsense). Touch is untested, but *should* work. Let me know!
+
+## Install
+
+1. Download the latest version of Transformed Patch.
+2. In the game folder (in Steam: right-click the game › Manage › Browse local files), rename the original `Launcher.exe` to `Launcher.original.exe` or feel free to send the file to the sun.
+3. Extract everything from the zip into the game folder.
+
+Steam's **Configure** entry now opens Transformed Launcher.
+
+Steam's "Verify integrity of game files" will probably break things, but installing from the zip again should fix it.
+
+`LauncherArt.pak` holds SEGA's logo and Sonic artwork. All rights to it belong to SEGA. It's distributed free of charge and non-commercially, and isn't covered by the project's licence. Without it, the launcher shows a plain text title.
+
+### The fix without the launcher
+
+Extract everything from the supplied zip file into the game folder. Settings are in `TransformedFix.ini`; `TransformedFix.txt` says how to remove it. On Linux, Proton needs no launch options.
+
+### The fix's files
+
+- `d3d9.dll`, the loader. Extracting a zip replaces any `d3d9.dll` already there;
+- `TransformedFix.asi`, the patch, and `TransformedFix.ini`, its settings;
+- `dxvk\d3d9.dll`, DXVK, used on Windows only (Proton uses its own). The zips include a copy, but you can put your own there instead.
+
+The launcher keeps the loader and patch in step with its own copy, and never touches `dxvk\`. **Remove** appears on the Patch page once the patch is switched off and deletes the fix's other files; **Install** puts them back.
+
+Online play is disabled while the patch is on. I am considering online as something to be added in the future, but VAC will need to be disabled and I want to be careful about how I do that.
+
+## Avatar and Mii
+
+The Xbox 360 Avatar and WiiU Mii racers can be added to the PC game! No overwriting of existing characters required, it properly expands the roster.
+
+You need:
+
+- Transformed Fix;
+- a disc image (`.iso`) of your own Xbox 360 copy of Sonic & All Stars Racing Transformed. Yes, the Xbox version has both!
+
+On the Patch page, choose **Import from disc**. If you place your disc image in the game folder you'll get a prompt to read from that; otherwise a file prompt opens. The conversion should take a moment, afterwards a switch can turn the racers off and on. Online play is disabled while they're on.
+
+The Xbox 360 Avatar and Mii character assets aren't available, but the game has placeholder assets that are used instead. The Avatar racer uses a generic blue hologram that is supplied with the game. I had to get a bit more creative with the Mii racer, the game includes a body with a custom race suit, but no head. So I used the skull from the electrocution animation and a snazzy unused (I think? there was no material assigned to it) chauffeur hat. Spooky.
+
+## Build
+
+Needs mingw-w64 for i686, CMake 3.25 or later, Ninja, Python 3, and Wine to compile the fix's shaders.
+
+```sh
+cmake --preset release
+cmake --build --preset release
+```
+
+`build/release/` then holds:
+
+- `Launcher.exe`, with the fix built in, and `LauncherArt.pak` (copied from the repository);
+- `fix/`: the fix's loader and patch;
+- the release zips, `TransformedPatch-<version>.zip` and `TransformedFix-<version>.zip`.
+
+The `debug` preset builds with symbols, and `--target release_zip` zips a debug build too.
+
+The first configure downloads SDL3, Dear ImGui, FreeType, libwebp and DXVK into `build/_downloads`, pinned by SHA-256 in `cmake/deps.cmake`.
+
+## Layout
+
+- `src/core/`: the game's config files, the first-run profile and the controller binder. No UI, no Win32.
+- `src/platform/`: Win32: paths, displays, controllers (DirectInput, WMI), the log, starting the game.
+- `src/app/`, `src/launch/`: `Launcher.exe`'s commands, the profile, installing the fix, the launch.
+- `src/ui/`: the window: SDL3, Dear ImGui's draw lists, the screens.
+- `src/fix/`: Transformed Fix: the loader, the patch and its shaders.
+- `src/racers/`: the Avatar and Mii import: disc and archive readers, the converter, the install.
+- `src/gridext/`: `gridext.asi`, the wider character grid, built into the exe.
+- `assets/`: fonts, the controller database, and the fix's settings file and readme.
+- `third_party/`: vendored libraries, unmodified.
+- `licenses/`: licence texts, built into the exe (`Launcher.exe --licenses`).
+- `tools/`: build steps: the asset packer and the shader compiler.
+- `LauncherArt.pak`: SEGA's art, ready-made (see above).
+
+## Licence
+
+BSD 3-Clause: see [LICENSE](LICENSE). It covers the project's own code only. SEGA's art, DXVK and the third-party material listed in [THIRD_PARTY.md](THIRD_PARTY.md) keep their own terms.

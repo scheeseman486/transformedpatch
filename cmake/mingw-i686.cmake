@@ -1,0 +1,16 @@
+# Cross-compiles the 32-bit Windows build with mingw-w64.
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86)
+set(TL_TRIPLE i686-w64-mingw32)
+set(CMAKE_C_COMPILER ${TL_TRIPLE}-gcc)
+set(CMAKE_CXX_COMPILER ${TL_TRIPLE}-g++)
+set(CMAKE_RC_COMPILER ${TL_TRIPLE}-windres)
+set(CMAKE_FIND_ROOT_PATH /usr/${TL_TRIPLE})
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+# Tests run under Wine, where tools/wine-run.sh is present (it isn't in the repository).
+if(EXISTS ${CMAKE_CURRENT_LIST_DIR}/../tools/wine-run.sh)
+  set(CMAKE_CROSSCOMPILING_EMULATOR ${CMAKE_CURRENT_LIST_DIR}/../tools/wine-run.sh)
+endif()

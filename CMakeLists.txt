@@ -1,0 +1,292 @@
+cmake_minimum_required(VERSION 3.25)
+project(TransformedPatch VERSION 1.0.0 LANGUAGES C CXX)
+
+if(NOT WIN32)
+  message(FATAL_ERROR "This is a Windows program. Configure with a preset: cmake --preset release")
+endif()
+if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+  message(FATAL_ERROR "Transformed Patch is 32-bit only, like the game.")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)  # no C++ modules here
+
+if(MINGW)
+  # One static exe with only system DLL imports.
+  add_link_options(-static -static-libgcc -static-libstdc++)
+  # Size: drop unused code and data, strip symbols (MinSizeRel adds -Os).
+  add_compile_options($<$<CONFIG:MinSizeRel>:-ffunction-sections> $<$<CONFIG:MinSizeRel>:-fdata-sections>)
+  # -Os makes GCC call merged "C4" constructors, but the prebuilt libstdc++ only has
+  # C1/C2, so std::string's move constructor fails to link. Keep them separate.
+  add_compile_options($<$<AND:$<CONFIG:MinSizeRel>,$<COMPILE_LANGUAGE:CXX>>:-fno-declone-ctor-dtor>)
+  add_link_options($<$<CONFIG:MinSizeRel>:-Wl,--gc-sections> $<$<CONFIG:MinSizeRel>:-s>)
+endif()
+# No exceptions anywhere: nothing here throws, and the unwind tables cost space (see
+# src/support/nothrow.cpp). Function-local statics hold plain values, so they skip the
+# guard locks that would link in winpthreads.
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions> $<$<COMPILE_LANGUAGE:CXX>:-fno-threadsafe-statics>)
+if(MINGW)
+  # printf and scanf from the UCRT, which is C99-conformant, instead of mingw-w64's own
+  # copies (about 50 KB). libstdc++ turns them back on in every C++ file, so stdio.h is
+  # included first, while the choice is still ours.
+  add_compile_definitions(__USE_MINGW_ANSI_STDIO=0)
+  add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include stdio.h>" "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include wchar.h>")
+endif()
+
+# Vendored libraries.
+add_library(tinyxml2 STATIC third_party/tinyxml2/tinyxml2.cpp)
+target_include_directories(tinyxml2 SYSTEM PUBLIC third_party/tinyxml2)
+
+# Core: config files, first-run profile. No UI, no Win32.
+add_library(tl_core STATIC
+  src/core/guid.cpp
+  src/core/game_settings.cpp
+  src/core/controller_config.cpp
+  src/core/first_run.cpp
+  src/core/xml_text.cpp
+  src/core/ini.cpp
+  src/core/prefs.cpp
+  src/core/patch_settings.cpp
+  src/core/cmdline.cpp
+  src/core/options.cpp
+  src/core/gamepad_db.cpp
+  src/core/binder.cpp
+  src/core/players.cpp)
+target_include_directories(tl_core PUBLIC src)
+target_link_libraries(tl_core PRIVATE tinyxml2)
+target_compile_options(tl_core PRIVATE -Wall -Wextra -Wshadow -Wconversion)
+
+# The character grid plugin for the Avatar and Mii racers (gridext.asi), built into the exe and
+# written beside the game while they are on. The runtime patch's loader loads it.
+add_library(gridext SHARED src/gridext/gridext.cpp)
+set_target_properties(gridext PROPERTIES PREFIX "" SUFFIX ".asi")
+target_compile_options(gridext PRIVATE -Wall -msse2 -mfpmath=sse -mstackrealign $<$<CONFIG:Debug>:-O2>)
+target_link_options(gridext PRIVATE -s)
+
+# Transformed Fix, the runtime patch: d3d9.dll (the loader) chains to DXVK or the system's
+# Direct3D 9 and loads every .asi beside the game, and TransformedFix.asi is the patch itself.
+# The exe carries both and installs them; the fix's own zip ships them without the launcher.
+# DXVK comes only in the release zips: the launcher never writes or removes it.
+# They're built in fix/, away from Launcher.exe, which must never load the loader, and with -O2
+# and no LTO in every configuration, as tested.
+set(fx "${CMAKE_SOURCE_DIR}/src/fix")
+add_library(fix_loader SHARED src/fix/loader.cpp src/fix/loader.def)
+set_target_properties(fix_loader PROPERTIES OUTPUT_NAME d3d9)
+add_library(fix SHARED src/fix/fix.cpp "${CMAKE_BINARY_DIR}/generated/shaders.h")
+set_target_properties(fix PROPERTIES OUTPUT_NAME TransformedFix SUFFIX ".asi")
+target_include_directories(fix PRIVATE "${CMAKE_BINARY_DIR}/generated")
+target_compile_options(fix PRIVATE -mstackrealign)
+foreach(t fix_loader fix)
+  set_target_properties(${t} PROPERTIES PREFIX "" RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/fix"
+    INTERPROCEDURAL_OPTIMIZATION OFF)
+  # Per-object sections (the release size flags) would put the patch's zeroed buffers in the file.
+  target_compile_options(${t} PRIVATE -O2 -Wall -msse2 -mfpmath=sse -fno-function-sections -fno-data-sections)
+  target_link_options(${t} PRIVATE -s -Wl,--kill-at -Wl,--enable-stdcall-fixup)
+endforeach()
+
+# The fix's pixel shaders, compiled to ps_3_0 bytecode by Direct3D's own compiler: under Wine
+# when cross-compiling (its own prefix in the build folder, no window), else directly.
+add_executable(compile_shader tools/shaders/compile-shader.cpp)
+target_link_libraries(compile_shader PRIVATE d3dcompiler_47)
+if(CMAKE_CROSSCOMPILING)
+  find_program(TL_WINE wine REQUIRED)
+  set(tl_run ${CMAKE_COMMAND} -E env --unset=WAYLAND_DISPLAY "WINEPREFIX=${CMAKE_BINARY_DIR}/wine-shaders"
+    WINEDEBUG=-all "WINEDLLOVERRIDES=mscoree,mshtml=" DISPLAY= ${TL_WINE})
+else()
+  set(tl_run)
+endif()
+add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/shaders.h"
+  COMMAND ${tl_run} "$<TARGET_FILE:compile_shader>" generated/shaders.tmp
+    kBoxShader "${fx}/box.hlsl" 0 kShadowPlain "${fx}/shadow.hlsl" 0 kShadowBlend "${fx}/shadow.hlsl" 1
+    kShadowLast "${fx}/shadow.hlsl" 2 kAoBlur "${fx}/aoblur.hlsl" 0
+  COMMAND ${CMAKE_COMMAND} -E rename generated/shaders.tmp generated/shaders.h
+  WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
+  DEPENDS compile_shader "${fx}/box.hlsl" "${fx}/shadow.hlsl" "${fx}/aoblur.hlsl"
+  COMMENT "Compiling the fix's shaders"
+  VERBATIM)
+
+# Third-party libraries and the files built into the exe.
+include(cmake/deps.cmake)
+include(cmake/embed_assets.cmake)
+tl_embed_assets("${CMAKE_BINARY_DIR}/generated/assets.cpp")
+
+set(TL_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+
+# Win32 layer and the launcher's own logic (profile, launch).
+add_library(tl_win STATIC
+  src/platform/win.cpp
+  src/platform/paths.cpp
+  src/platform/display.cpp
+  src/platform/language.cpp
+  src/platform/log.cpp
+  src/platform/process.cpp
+  src/platform/controllers.cpp
+  src/app/profile.cpp
+  src/app/fix_install.cpp
+  src/launch/game_launcher.cpp
+  src/assets/embedded.cpp
+  "${CMAKE_BINARY_DIR}/generated/assets.cpp")
+target_include_directories(tl_win PUBLIC src)
+target_compile_definitions(tl_win PUBLIC UNICODE _UNICODE TL_VERSION="${TL_VERSION}")
+target_compile_options(tl_win PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(tl_win PUBLIC tl_core tl_freetype shell32 advapi32 ole32 oleaut32 wbemuuid)
+
+# The Avatar and Mii racers, converted from the user's own Xbox 360 disc (docs/PLAN.md §6).
+# SSE2 doubles without fused multiply-add, so the arithmetic rounds as the reference tools do.
+add_library(tl_racers STATIC
+  src/racers/archives.cpp
+  src/racers/spc.cpp
+  src/racers/convert_nodes.cpp
+  src/racers/convert_tex.cpp
+  src/racers/convert_mat.cpp
+  src/racers/convert_model.cpp
+  src/racers/miihead.cpp
+  src/racers/convert_pkg.cpp
+  src/racers/install.cpp)
+target_compile_options(tl_racers PRIVATE -Wall -Wextra -Wshadow -msse2 -mfpmath=sse -mstackrealign -ffp-contract=off)
+target_link_libraries(tl_racers PUBLIC tl_win)
+
+# The window: SDL3, Dear ImGui's draw lists, libwebp for the art.
+add_library(tl_ui STATIC
+  src/ui/app.cpp
+  src/ui/art.cpp
+  src/ui/fonts.cpp
+  src/ui/glyphs.cpp
+  src/ui/icons.cpp
+  src/ui/nav.cpp
+  src/ui/painter.cpp
+  src/ui/pads.cpp
+  src/ui/screen_bindings.cpp
+  src/ui/screen_controls.cpp
+  src/ui/screen_graphics.cpp
+  src/ui/screen_main.cpp
+  src/ui/screen_patch.cpp
+  src/ui/screen_settings.cpp
+  src/ui/theme.cpp
+  src/ui/ui.cpp
+  src/ui/viewport.cpp
+  src/ui/widgets.cpp
+  src/ui/worker.cpp)
+target_compile_options(tl_ui PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(tl_ui PUBLIC tl_win tl_racers tl_imgui webpdecoder SDL3::SDL3-static)
+
+add_executable(Launcher WIN32 src/app/main.cpp src/app/report.cpp src/support/nothrow.cpp)
+target_compile_options(Launcher PRIVATE -Wall -Wextra)
+target_link_options(Launcher PRIVATE -municode)
+target_link_libraries(Launcher PRIVATE tl_ui)
+
+# LauncherArt.pak, SEGA's art, beside the exe (never inside it). The repository carries the
+# ready-made pack, committed by the project owner. Without it, the pack is built from art/
+# where that folder and the packer exist (both are kept out of the repository).
+set(tl_pak "${CMAKE_BINARY_DIR}/LauncherArt.pak")
+set(tl_logo "${CMAKE_SOURCE_DIR}/art/logo.webp")
+set(tl_racer "${CMAKE_SOURCE_DIR}/art/Sonic_asrt_racer_main_image.webp")
+set(tl_packer "${CMAKE_SOURCE_DIR}/tools/assets/make_artpak.py")
+set(tl_have_pak ON)
+if(EXISTS "${CMAKE_SOURCE_DIR}/LauncherArt.pak")
+  add_custom_command(OUTPUT "${tl_pak}"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/LauncherArt.pak" "${tl_pak}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/LauncherArt.pak"
+    COMMENT "Copying LauncherArt.pak")
+elseif(EXISTS "${tl_logo}" AND EXISTS "${tl_racer}" AND EXISTS "${tl_packer}")
+  add_custom_command(OUTPUT "${tl_pak}"
+    COMMAND Python3::Interpreter -I "${tl_packer}" "${tl_pak}" "logo.webp=${tl_logo}" "racer.webp=${tl_racer}"
+    DEPENDS "${tl_packer}" "${tl_logo}" "${tl_racer}"
+    COMMENT "Packing LauncherArt.pak")
+else()
+  set(tl_have_pak OFF)
+  message(STATUS "No LauncherArt.pak: building without it, and without the patch's release zip")
+endif()
+
+# The release zips. Release builds make them every time, other builds on request
+# (--target release_zip). Each is extracted whole into the game folder.
+# - TransformedPatch-<version>.zip: Launcher.exe and LauncherArt.pak, with the fix and DXVK beside
+#   them. (The exe carries the fix, not DXVK, so the Patch page can put it back after a Remove.)
+# - TransformedFix-<version>.zip: the fix on its own, for use without the launcher.
+set(tl_fixdir "${CMAKE_SOURCE_DIR}/assets/fix")
+set(tl_fixpkg "${CMAKE_BINARY_DIR}/fix-package")
+set(tl_fixzip "${CMAKE_BINARY_DIR}/TransformedFix-${TL_VERSION}.zip")
+add_custom_command(OUTPUT "${tl_fixzip}"
+  COMMAND ${CMAKE_COMMAND} -E rm -rf "${tl_fixpkg}" "${tl_fixzip}"
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${tl_fixpkg}/dxvk"
+  COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:fix_loader>" "$<TARGET_FILE:fix>"
+    "${tl_fixdir}/TransformedFix.ini" "${tl_fixdir}/TransformedFix.txt" "${tl_fixpkg}/"
+  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/LICENSE" "${tl_fixpkg}/TransformedFix-LICENSE.txt"
+  COMMAND ${CMAKE_COMMAND} -E copy "${TL_DXVK_D3D9}" "${tl_fixpkg}/dxvk/d3d9.dll"
+  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/licenses/DXVK.txt" "${tl_fixpkg}/dxvk/LICENSE.txt"
+  COMMAND ${CMAKE_COMMAND} -E chdir "${tl_fixpkg}" ${CMAKE_COMMAND} -E tar cf "${tl_fixzip}" --format=zip --
+    d3d9.dll TransformedFix.asi TransformedFix.ini TransformedFix.txt TransformedFix-LICENSE.txt
+    dxvk/d3d9.dll dxvk/LICENSE.txt
+  DEPENDS fix_loader fix "${tl_fixdir}/TransformedFix.ini" "${tl_fixdir}/TransformedFix.txt"
+    "${CMAKE_SOURCE_DIR}/LICENSE" "${TL_DXVK_D3D9}" "${CMAKE_SOURCE_DIR}/licenses/DXVK.txt"
+  COMMENT "Zipping TransformedFix-${TL_VERSION}.zip"
+  VERBATIM)
+set(tl_zips "${tl_fixzip}")
+if(tl_have_pak)
+  add_custom_target(artpak ALL DEPENDS "${tl_pak}")
+  set(tl_patchpkg "${CMAKE_BINARY_DIR}/patch-package")
+  set(tl_zip "${CMAKE_BINARY_DIR}/TransformedPatch-${TL_VERSION}.zip")
+  add_custom_command(OUTPUT "${tl_zip}"
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${tl_patchpkg}" "${tl_zip}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${tl_fixpkg}" "${tl_patchpkg}"
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:Launcher>" "${tl_pak}" "${tl_patchpkg}/"
+    COMMAND ${CMAKE_COMMAND} -E chdir "${tl_patchpkg}" ${CMAKE_COMMAND} -E tar cf "${tl_zip}" --format=zip --
+      "$<TARGET_FILE_NAME:Launcher>" LauncherArt.pak
+      d3d9.dll TransformedFix.asi TransformedFix.ini TransformedFix.txt TransformedFix-LICENSE.txt
+      dxvk/d3d9.dll dxvk/LICENSE.txt
+    DEPENDS Launcher "${tl_pak}" "${tl_fixzip}"
+    COMMENT "Zipping TransformedPatch-${TL_VERSION}.zip"
+    VERBATIM)
+  list(APPEND tl_zips "${tl_zip}")
+endif()
+if(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+  add_custom_target(release_zip ALL DEPENDS ${tl_zips})
+else()
+  add_custom_target(release_zip DEPENDS ${tl_zips})
+endif()
+
+# Tests: a console exe run by CTest (under Wine when cross-compiling). They are kept out of
+# the repository, so they build only where tests/ exists.
+include(CTest)
+if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
+  add_executable(tl_tests
+    tests/test_main.cpp
+    tests/test_guid.cpp
+    tests/test_game_settings.cpp
+    tests/test_controller_config.cpp
+    tests/test_binder.cpp
+    tests/test_first_run.cpp
+    tests/test_ini.cpp
+    tests/test_options.cpp
+    tests/test_patch_settings.cpp
+    tests/test_ui_logic.cpp
+    tests/test_racers.cpp
+    tests/test_fix_install.cpp
+    src/ui/icons.cpp
+    src/ui/nav.cpp
+    src/ui/viewport.cpp)
+  target_link_libraries(tl_tests PRIVATE tl_core tl_racers)
+  target_compile_options(tl_tests PRIVATE -Wall -Wextra)
+  # The racer code's inline maths, as tl_racers builds it.
+  set_source_files_properties(tests/test_racers.cpp PROPERTIES
+    COMPILE_OPTIONS "-msse2;-mfpmath=sse;-mstackrealign;-ffp-contract=off")
+  file(COPY tests/data/ DESTINATION "${CMAKE_BINARY_DIR}/test-data")
+  add_test(NAME core COMMAND tl_tests WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+
+  # Developer check, not run by CTest: converts the racers from a disc image for comparing
+  # with the reference tools' output. Needs the image, so it never runs unattended.
+  add_executable(racers_tool tests/racers_tool.cpp)
+  target_link_libraries(racers_tool PRIVATE tl_racers)
+  target_link_options(racers_tool PRIVATE -municode)
+
+  # End to end: Launcher.exe's commands against a stand-in for the game.
+  add_executable(fake_game tests/fake_game.cpp)
+  target_compile_definitions(fake_game PRIVATE UNICODE _UNICODE)
+  target_link_options(fake_game PRIVATE -municode)
+  add_test(NAME cli COMMAND "${CMAKE_COMMAND}"
+    -DLAUNCHER=$<TARGET_FILE:Launcher> -DFAKE_GAME=$<TARGET_FILE:fake_game>
+    -DRUNNER=${CMAKE_SOURCE_DIR}/tools/wine-run.sh -DWORK=${CMAKE_BINARY_DIR}/cli-test
+    -P "${CMAKE_SOURCE_DIR}/tests/cli_test.cmake")
+endif()

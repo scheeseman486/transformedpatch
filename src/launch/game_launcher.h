@@ -1,0 +1,20 @@
+#pragma once
+
+#include "app/profile.h"
+
+#include <string>
+#include <vector>
+
+namespace tl {
+
+struct LaunchRequest {
+    std::vector<std::wstring> gameArgs;  // passed through from the launcher's command line
+    // controllers.xml text to write, or empty to leave the file alone.
+    std::string controllersXml;
+};
+
+// Writes the configs, then starts the game (docs/PLAN.md §3, launch/). The caller exits
+// right after a true result; on false, `error` is shown and the launcher stays open.
+bool launchGame(Profile& profile, const LaunchRequest& req, std::string& error);
+
+} // namespace tl

@@ -1,0 +1,30 @@
+#pragma once
+
+#include <string>
+
+namespace tl {
+
+inline constexpr const wchar_t* kGameExeName = L"ASN_App_PcDx9_Final.exe";
+
+struct Paths {
+    std::wstring exeDir;   // where Launcher.exe is
+    std::wstring gameDir;  // where the game exe is: normally the same folder
+    std::wstring sartDir;  // Documents\SART, where the game keeps its configs
+
+    std::wstring gameExe() const { return gameDir + L"\\" + kGameExeName; }
+    // The runtime patch (Transformed Fix), if it's installed.
+    std::wstring patchIni() const { return gameDir + L"\\TransformedFix.ini"; }
+    std::wstring patchPlugin() const { return gameDir + L"\\TransformedFix.asi"; }
+    std::wstring patchLoader() const { return gameDir + L"\\d3d9.dll"; }
+    std::wstring settingsXml() const { return sartDir + L"\\settings.xml"; }
+    std::wstring controllersXml() const { return sartDir + L"\\controllers.xml"; }
+    std::wstring launcherIni() const { return sartDir + L"\\launcher.ini"; }
+    std::wstring logFile() const { return sartDir + L"\\launcher.log"; }
+    std::wstring artPack() const { return exeDir + L"\\LauncherArt.pak"; }
+};
+
+// `gameDirOverride` comes from --game-dir (development). TL_SART_DIR in the environment
+// replaces Documents\SART, so tests never touch a real profile.
+Paths findPaths(const std::wstring& gameDirOverride);
+
+} // namespace tl

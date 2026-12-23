@@ -1,0 +1,83 @@
+# Third-party material
+
+Transformed Patch's own code, the launcher and the fix, is under the BSD 3-Clause licence (`LICENSE`). That licence doesn't extend to anything listed here.
+
+Transformed Patch is free and non-commercial. It is meant to be used alongside a legally owned copy of *Sonic & All-Stars Racing Transformed*. It contains no game code or game data, and the fix patches the game in memory only.
+
+## SEGA artwork (`LauncherArt.pak`)
+
+**All rights to the material inside `LauncherArt.pak` belong to SEGA.** The pack is distributed free of charge and non-commercially, for use with Transformed Patch only.
+
+- The ready-made pack is in this repository and in the patch's release zip, beside `Launcher.exe`. The project owner added it and is responsible for it.
+- It is not covered by the project's BSD licence.
+- The artwork is never compiled into `Launcher.exe`. The pack carries this notice in its own `NOTICE.txt`.
+- Without the pack, the launcher still works and shows a plain text title instead.
+
+| In the pack | What it is | Rights | Origin |
+|---|---|---|---|
+| `logo.webp` (1000 × 476) | *Sonic & All-Stars Racing Transformed* logo | SEGA | Supplied by the project owner on 2026-12-22. Source URL not yet recorded. |
+| `racer.webp` (1000 × 575) | Sonic in his car, promotional render | SEGA | Supplied by the project owner on 2026-12-22. Source URL not yet recorded. |
+
+**Basis for use**
+
+On 11 May 2021, Katie Chrzanowski (@KatieChrz), then SEGA's Sonic community manager, posted a thread about fan projects:
+- [first post](https://x.com/KatieChrz/status/1391900579966844930)
+- [follow-up](https://x.com/KatieChrz/status/1391900580847620099)
+
+Her position was that non-profit fan use of Sonic material is usually fine: "So long as no profit is involved, there is usually* no issue". She added three things:
+- she cannot promise that every piece of content is OK;
+- SEGA handles outliers case by case;
+- SEGA does not aim to shut down fan work.
+
+This is an informal statement, not a licence.
+
+**Conditions this project keeps:**
+- The patch is free, with no donations, ads or paid tiers tied to it.
+- The art stays in its own pack, separate from the program and its licence.
+- The README says the patch needs a legal copy of the game.
+- Nothing from the game's own files is redistributed.
+- If SEGA asks, the art pack comes down and the launcher falls back to text.
+
+**Avatar and Mii racers (not redistributed):** the launcher converts them on the user's own machine, from the user's own Xbox 360 disc image. The keys for the game's archives are read from the user's own copy of the game. Neither the disc's contents nor the keys are in the launcher or this repository.
+
+**Old launcher images (not redistributed):** colours were sampled from the old launcher's `Images\*.png` and `ASN Logo.bmp` for the palette. No pixels from those files are copied.
+
+## Controller data (embedded in the exe)
+
+| Data | Licence | Source |
+|---|---|---|
+| `gamecontrollerdb.txt` (SDL_GameControllerDB), Windows entries only | zlib | https://github.com/mdqinc/SDL_GameControllerDB, revision 3fcd764d7663 |
+| SDL's built-in gamepad mappings (part of SDL3) | zlib | https://github.com/libsdl-org/SDL |
+
+`assets/gamecontrollerdb-windows.txt` holds the Windows lines of that revision. A newer `gamecontrollerdb.txt` placed beside `Launcher.exe` overrides the built-in copy.
+
+## Fonts (embedded in the exe)
+
+| Font | Version | Licence |
+|---|---|---|
+| Inter Medium, SemiBold, Bold (Rasmus Andersson) | 4.1 | SIL Open Font License 1.1 |
+| Barlow Semi Condensed SemiBold, Bold Italic (Jeremy Tribby) | 1.408 | SIL Open Font License 1.1 |
+
+The copies in `assets/fonts/` are subsets: Latin (Basic Latin, Latin-1, Œ œ Ÿ, typographic punctuation, €, arrows) with hinting and layout tables removed. Neither family has a Reserved Font Name.
+
+## DXVK (installed with the fix)
+
+| Program | Version | Licence | Source |
+|---|---|---|---|
+| DXVK, its 32-bit `d3d9.dll` only, unmodified | 2.5.1 | zlib | https://github.com/doitsujin/dxvk, release v2.5.1 |
+
+The build downloads the official release archive, checked by SHA-256 (`cmake/deps.cmake`). The fix's loader uses it on Windows only; under Proton the game uses Proton's own DXVK. Both release zips ship it as `dxvk\d3d9.dll`, with its licence. The launcher never writes or removes it, so users can supply their own.
+
+## Libraries (linked statically)
+
+| Library | Version | Licence |
+|---|---|---|
+| SDL3 (with its bundled HIDAPI) | 3.4.22 | zlib (HIDAPI: BSD-style option) |
+| Dear ImGui | 1.93.1 | MIT |
+| FreeType (Dear ImGui's font loader) | 2.15.0 | FreeType License (FTL) |
+| zlib, as bundled in FreeType | 1.3.1 | zlib |
+| libwebp (decoder only) | 1.6.0 | BSD-3-Clause, with its patent grant |
+| tinyxml2 | 11.0.0 | zlib |
+| mingw-w64 runtime | as shipped with the toolchain | ZPL / MIT-style, as listed in its `COPYING` |
+
+Each licence text, DXVK's included, is in `licenses/` and is built into `Launcher.exe`: Settings › Licences shows it, and `Launcher.exe --licenses` prints it.

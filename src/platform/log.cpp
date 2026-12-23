@@ -1,0 +1,58 @@
+#include "platform/log.h"
+
+#include "platform/win.h"
+
+#include <cstdarg>
+#include <cstdio>
+
+namespace tl::log {
+
+namespace {
+SRWLOCK gLock = SRWLOCK_INIT;
+
+struct Guard {
+    Guard() { AcquireSRWLockExclusive(&gLock); }
+    ~Guard() { ReleaseSRWLockExclusive(&gLock); }
+};
+FILE* gFile = nullptr;
+} // namespace
+
+double sinceStartMs() {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
+    FILETIME now{};
+    GetSystemTimePreciseAsFileTime(&now);
+    const auto ticks = [](FILETIME t) { return (static_cast<unsigned long long>(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+    return static_cast<double>(ticks(now) - ticks(created)) / 10000.0;  // 100 ns units
+}
+
+void open(const std::wstring& path) {
+    Guard lock;
+    if (gFile)
+        return;
+    const std::wstring prev = path.substr(0, path.size() - 4) + L".prev.log";
+    MoveFileExW(path.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
+    gFile = _wfopen(path.c_str(), L"wb");
+    if (!gFile)
+        return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    std::fprintf(gFile, "Transformed Launcher %s, %04u-%02u-%02u %02u:%02u:%02u%s\r\n", TL_VERSION, t.wYear, t.wMonth,
+                 t.wDay, t.wHour, t.wMinute, t.wSecond, win::isWine() ? ", under Wine" : "");
+    std::fflush(gFile);
+}
+
+void write(const char* fmt, ...) {
+    char msg[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    Guard lock;
+    if (!gFile)
+        return;
+    std::fprintf(gFile, "[%9.1f] %s\r\n", sinceStartMs(), msg);
+    std::fflush(gFile);
+}
+
+} // namespace tl::log

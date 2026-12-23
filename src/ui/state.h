@@ -1,0 +1,121 @@
+#pragma once
+// What the screens show and change. The shell (app.cpp) owns it; screens read it and
+// set requests (launch, quit, window mode) that the shell carries out after the frame.
+
+#include "app/profile.h"
+#include "core/binder.h"
+#include "ui/art.h"
+#include "ui/glyphs.h"
+#include "ui/ui.h"
+#include "ui/viewport.h"
+
+#include <string>
+#include <vector>
+
+namespace tl::ui {
+
+enum class Page { Main, Graphics, Patch, Controls, Settings, Bindings };
+
+// One connected controller as the UI shows it, in player order.
+struct PadView {
+    std::string name;  // "DualSense"
+    std::string sub;   // "Steam Input", "XInput", "DirectInput"
+    PadFamily family = PadFamily::Xbox;
+    bool limited = false;            // a warning applies (docs/PLAN.md §5, point 4)
+    std::string warning;             // "Triggers share one axis. Drifting won't work."
+    std::vector<std::string> fixes;  // shown under the warning
+    std::string note;                // "Triggers work as on/off buttons."
+    unsigned sdlId = 0;              // for Identify (rumble) and rebinding; 0 if SDL doesn't see it
+
+    // What the game will get. `device` is -1 until DirectInput has been asked.
+    int device = -1;
+    Guid instance;
+    std::string model;  // custom bindings are kept per model: "054c:09cc"
+    BindResult bind;
+    bool rebindable() const { return device >= 0 && sdlId != 0 && bind.layoutKnown; }
+};
+
+// The Avatar and Mii racers on the Patch page (docs/PLAN.md §6, Racers).
+struct RacersView {
+    bool known = false;  // status read (at start, on the worker)
+    bool installed = false;
+    bool enabled = false;
+    bool busy = false;     // switching on or off
+    std::string error;     // the last switch failure, under the row
+    // The import: a disc image beside the game is offered first (Found), else the file
+    // prompt opens (Choosing covers the search too); then a popover with the progress and
+    // the result.
+    enum class Stage { None, Choosing, Found, Running, Cancelling, Done, Failed };
+    Stage stage = Stage::None;
+    std::string found;  // the disc image beside the game, UTF-8
+    float progress = 0;
+    std::string message;  // why it failed
+    bool popover() const { return stage >= Stage::Found; }
+    bool importing() const { return stage == Stage::Choosing || stage == Stage::Running || stage == Stage::Cancelling; }
+};
+
+// Transformed Fix on the Patch page: installed from the exe, or removed.
+struct FixView {
+    bool blocked = false;  // another program's d3d9.dll is beside the game
+    bool busy = false;     // installing or removing
+    std::string error;     // the last failure, under the row
+};
+
+struct AppState {
+    Profile* profile = nullptr;
+    DisplayMode desktop;
+    std::vector<Adapter> adapters;
+    bool adaptersReady = false;
+    std::vector<PadView> pads;
+    bool padsReady = false;   // DirectInput has been asked at least once
+    bool steamInput = false;  // Steam's virtual pads are present
+    bool gameFound = true;
+
+    Page page = Page::Main;
+    int bindingsPlayer = 0;
+    // Bindings: the channel waiting for a control on the player's pad, or -1.
+    int listenChannel = -1;
+    bool listenDigital = false;
+    bool licencesOpen = false;
+    int licenceIndex = 0;
+    float licenceScroll = 0;
+
+    PadFamily glyphs = PadFamily::Xbox;  // the last-used pad's family
+    std::string glyphDevice;             // "DualSense · P1" in the hint bar
+
+    bool banner = false;  // "Recommended settings applied" (first run)
+    std::string error;    // shown on Main when a launch fails
+
+    // Auto launch (docs/PLAN.md §6): progress 0..1 while counting.
+    bool counting = false;
+    float countdownProgress = 0;
+    int countdownLeft = 0;
+
+    // Requests for the shell.
+    bool requestLaunch = false;
+    bool requestQuit = false;
+    bool requestWindowMode = false;  // prefs.windowed changed
+    unsigned requestIdentify = 0;    // SDL joystick id to rumble
+    int requestOpenFolder = 0;       // 1 settings, 2 game
+    bool requestReset = false;
+    bool requestRebind = false;  // custom bindings changed in launcher.ini
+    bool requestImport = false;  // look for a disc image beside the game, else open the file prompt
+    bool requestUseFound = false;  // import from racers.found
+    bool requestBrowse = false;    // open the file prompt
+    bool requestCancelImport = false;
+    int requestRacers = -1;  // switch the racers off (0) or on (1)
+    int requestFix = -1;     // remove (0) or install (1) Transformed Fix
+
+    RacersView racers;
+    FixView fix;
+};
+
+struct Ctx {
+    Ui& ui;
+    const Painter& p;
+    const Viewport& v;
+    AppState& st;
+    ArtImages& art;
+};
+
+} // namespace tl::ui
