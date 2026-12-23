@@ -207,15 +207,32 @@ static void miiPicture() {
     for (auto& e : p) poke(e.at, e.now, e.n);
     LOG("Mii picture: ok");
 }
-static DWORD WINAPI install(void*) {
-    for (int i = 0; i < 3000 && !ready(); i++) Sleep(10);                             // the exe unpacks itself first
-    if (!ready()) { LOG("unknown game version, nothing patched"); return 0; }
+static void install() {
+    if (!ready()) { LOG("unknown game version, nothing patched"); return; }
     // Online play is off whenever the racers are in, patch on or off (block_online.h).
-    if (!online::block()) { LOG("online play: unexpected code, nothing patched"); return 0; }
+    if (!online::block()) { LOG("online play: unexpected code, nothing patched"); return; }
     LOG("online play: off");
     BYTE j[9] = {0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90}; *(u32*)(j + 1) = (u32)switchThunk - (0x849601 + 5); poke(0x849601, j, 9);
     u32 d = (u32)dropThunk; poke(0xab41ec, &d, 4);
-    u32 r = (u32)buildThunk - (CALLSITE + 5); poke(CALLSITE + 1, &r, 4); LOG("installed"); miiPicture(); return 0;
+    u32 r = (u32)buildThunk - (CALLSITE + 5); poke(CALLSITE + 1, &r, 4); LOG("installed"); miiPicture();
+}
+// Patch from the game's first use of SHGetFolderPathW: on its main thread, after the exe has unpacked itself. From another
+// thread, poke() could put back the unpacker's own page protection, and the game then crashed running that page.
+// Transformed Fix hooks the same import; whichever comes second calls the first.
+static HRESULT(WINAPI* getFolder)(HWND, int, HANDLE, DWORD, LPWSTR);
+static HRESULT WINAPI firstCall(HWND w, int id, HANDLE t, DWORD f, LPWSTR path) {
+    static bool done; if (!done) { done = true; install(); }
+    return getFolder(w, id, t, f, path);
+}
+static bool hookGetFolder() {
+    BYTE* base = (BYTE*)GetModuleHandleW(0); auto nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    auto d = (IMAGE_IMPORT_DESCRIPTOR*)(base + nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress);
+    for (; d->Name; d++) { if (!d->OriginalFirstThunk) continue;
+        auto n = (IMAGE_THUNK_DATA*)(base + d->OriginalFirstThunk), f = (IMAGE_THUNK_DATA*)(base + d->FirstThunk);
+        for (; n->u1.AddressOfData; n++, f++) {
+            if (IMAGE_SNAP_BY_ORDINAL(n->u1.Ordinal) || strcmp((char*)((IMAGE_IMPORT_BY_NAME*)(base + n->u1.AddressOfData))->Name, "SHGetFolderPathW")) continue;
+            getFolder = (decltype(getFolder))f->u1.Function; u32 to = (u32)firstCall; poke((u32)&f->u1.Function, &to, 4); return true; } }
+    return false;
 }
 // Only inside the game: the patch's loader can be loaded by other programs in its folder.
 static bool inGame() {
@@ -231,5 +248,6 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD r, LPVOID) {
 #ifdef GRID_LOG
     logFile = fopen("gridext.log", "w");
 #endif
-    CloseHandle(CreateThread(0, 0, install, 0, 0, 0)); return TRUE;
+    if (!hookGetFolder()) LOG("unknown game version, nothing patched");
+    return TRUE;
 }

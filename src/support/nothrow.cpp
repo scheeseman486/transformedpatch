@@ -1,4 +1,4 @@
-// The launcher is built with -fno-exceptions. libstdc++'s headers still call its
+// The launcher and the fix are built with -fno-exceptions. libstdc++'s headers still call its
 // __throw_* helpers on impossible paths (allocation failure, out-of-range), and its own
 // versions build exception objects, which links in its exception classes, copy-on-write
 // strings and std::random_device. These replacements just stop the program instead.
@@ -46,7 +46,7 @@ void __cxa_end_catch() { std::abort(); }
 }
 
 // The standard operator new throws std::bad_alloc, which links the throwing machinery
-// back in. Out of memory, the launcher stops.
+// back in. Out of memory, the program stops.
 void* operator new(std::size_t n) {
     if (void* p = std::malloc(n ? n : 1))
         return p;

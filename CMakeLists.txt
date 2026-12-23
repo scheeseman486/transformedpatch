@@ -77,11 +77,12 @@ add_library(fix_loader SHARED src/fix/loader.cpp src/fix/loader.def)
 set_target_properties(fix_loader PROPERTIES OUTPUT_NAME d3d9)
 # The launcher's own pad recognition goes into the fix too, so both see a pad the same way.
 add_library(fix SHARED src/fix/fix.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
-  src/core/pad_identity.cpp src/platform/steam_pads.cpp
+  src/core/pad_identity.cpp src/platform/steam_pads.cpp src/support/nothrow.cpp
   "${CMAKE_BINARY_DIR}/generated/shaders.h")
 set_target_properties(fix PROPERTIES OUTPUT_NAME TransformedFix SUFFIX ".asi")
 target_include_directories(fix PRIVATE src "${CMAKE_BINARY_DIR}/generated")
 target_compile_options(fix PRIVATE -mstackrealign)
+target_link_options(fix PRIVATE -Wl,--exclude-all-symbols)  # nothing calls in by name; ld would export everything
 set_source_files_properties(src/fix/icon_sheet.cpp PROPERTIES OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/assets/fix/pad_icons.bin"
   COMPILE_OPTIONS "-Wa,-I,${CMAKE_SOURCE_DIR}/assets/fix")
 foreach(t fix_loader fix)
