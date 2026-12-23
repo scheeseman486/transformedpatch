@@ -318,6 +318,8 @@ void drawPatch(Ctx& c) {
         static const int kValues[] = {0, 1};
         valueRow(c, makeId("splitlayout"), {xr, y, wr, 60}, "2-player split", kNames, kValues, s.splitScreenLayout);
     }
+    y += 70;
+    s.fixTrackDecals = switchRow(c, makeId("trackdecals"), {xr, y, wr, 60}, "Fix floating scorch marks", s.fixTrackDecals);
 
     if (!(s == before))
         prof.patchDirty = true;

@@ -121,6 +121,7 @@ PatchSettings readPatchSettings(std::string_view text) {
     flag("Graphics", "SmoothOcclusion", s.smoothOcclusion);
     flag("Graphics", "SplitScreenHighDetail", s.splitScreenDetail);
     whole("Graphics", "SplitScreenLayout", s.splitScreenLayout, 0, 1);
+    flag("Graphics", "FixTrackDecals", s.fixTrackDecals);
     return s;
 }
 
@@ -143,6 +144,7 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     put("Graphics", "SmoothOcclusion", n(was.smoothOcclusion), n(now.smoothOcclusion));
     put("Graphics", "SplitScreenHighDetail", n(was.splitScreenDetail), n(now.splitScreenDetail));
     put("Graphics", "SplitScreenLayout", n(was.splitScreenLayout), n(now.splitScreenLayout));
+    put("Graphics", "FixTrackDecals", n(was.fixTrackDecals), n(now.fixTrackDecals));
     return out;
 }
 

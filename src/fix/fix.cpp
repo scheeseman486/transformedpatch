@@ -19,7 +19,7 @@ namespace {
 
 struct Config {
     bool sideBySide;
-    int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo;
+    int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo, trackDecals;
     float scale, detail;
     int trace, shotEvery;
 } cfg;
@@ -65,6 +65,7 @@ void loadConfig() {
     if (!(cfg.detail >= 0)) cfg.detail = 1;
     cfg.smoothShadows = iniInt(L"Graphics", L"SmoothShadows", 1);
     cfg.smoothAo = iniInt(L"Graphics", L"SmoothOcclusion", 1);
+    cfg.trackDecals = iniInt(L"Graphics", L"FixTrackDecals", 1);
     cfg.trace = iniInt(L"Debug", L"Trace", 0);
     cfg.shotEvery = iniInt(L"Debug", L"ScreenshotEvery", 0);
 }
@@ -1516,6 +1517,14 @@ void patchCode() {
     patchAspect();
     patchSplitScreen();
     patchDetail();
+    if (cfg.trackDecals) {
+        // Track objects are created hidden, and shown when their group is switched on. Decals are created visible, so
+        // those of a later lap's group (Rogue's Landing's scorch marks) show from the start. Leave their mask at 0 too.
+        // mov edx, 4000003f / cmp [eax+8], edx / je -> jmp
+        const BYTE was[] = {0xba, 0x3f, 0, 0, 0x40, 0x39, 0x50, 0x08, 0x74, 0x03};
+        const BYTE now[] = {0xba, 0x3f, 0, 0, 0x40, 0x39, 0x50, 0x08, 0xeb, 0x03};
+        if (poke(0x53bc3c, now, was, 10, "track decals")) logf("track decals: ok");
+    }
     if (!iniInt(L"Debug", L"OwnBrightness", 0)) patchBrightness();
     if (!iniInt(L"Debug", L"OwnLayers", 0)) {
         bool layers = hookCall(0x49dd0f, 0x493a90, reinterpret_cast<void*>(drawInterfaceList), "interface list") &&

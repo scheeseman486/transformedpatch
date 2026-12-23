@@ -20,6 +20,7 @@ struct PatchSettings {
     bool smoothOcclusion = true;
     bool splitScreenDetail = true;
     int splitScreenLayout = 0;  // two players; 0: one above the other, 1: side by side
+    bool fixTrackDecals = true;  // marks on the track wait for their lap
     bool dpiAware = true;
 
     friend bool operator==(const PatchSettings&, const PatchSettings&) = default;
