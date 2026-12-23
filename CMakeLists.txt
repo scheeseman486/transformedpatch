@@ -202,9 +202,10 @@ endif()
 
 # The release zips. Release builds make them every time, other builds on request
 # (--target release_zip). Each is extracted whole into the game folder.
-# - TransformedPatch-<version>.zip: Launcher.exe and LauncherArt.pak, with the fix and DXVK beside
+# - Recommended-TransformedPatch-<version>.zip: Launcher.exe and LauncherArt.pak, with the fix and DXVK beside
 #   them. (The exe carries the fix, not DXVK, so the Patch page can put it back after a Remove.)
 # - TransformedFix-<version>.zip: the fix on its own, for use without the launcher.
+# GitHub lists a release's downloads by name: the prefix puts the full zip first.
 set(tl_fixdir "${CMAKE_SOURCE_DIR}/assets/fix")
 set(tl_fixpkg "${CMAKE_BINARY_DIR}/fix-package")
 set(tl_fixzip "${CMAKE_BINARY_DIR}/TransformedFix-${TL_VERSION}.zip")
@@ -227,7 +228,7 @@ set(tl_zips "${tl_fixzip}")
 if(tl_have_pak)
   add_custom_target(artpak ALL DEPENDS "${tl_pak}")
   set(tl_patchpkg "${CMAKE_BINARY_DIR}/patch-package")
-  set(tl_zip "${CMAKE_BINARY_DIR}/TransformedPatch-${TL_VERSION}.zip")
+  set(tl_zip "${CMAKE_BINARY_DIR}/Recommended-TransformedPatch-${TL_VERSION}.zip")
   add_custom_command(OUTPUT "${tl_zip}"
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${tl_patchpkg}" "${tl_zip}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${tl_fixpkg}" "${tl_patchpkg}"
@@ -237,7 +238,7 @@ if(tl_have_pak)
       d3d9.dll TransformedFix.asi TransformedFix.ini TransformedFix.txt TransformedFix-LICENSE.txt
       dxvk/d3d9.dll dxvk/LICENSE.txt
     DEPENDS Launcher "${tl_pak}" "${tl_fixzip}"
-    COMMENT "Zipping TransformedPatch-${TL_VERSION}.zip"
+    COMMENT "Zipping Recommended-TransformedPatch-${TL_VERSION}.zip"
     VERBATIM)
   list(APPEND tl_zips "${tl_zip}")
 endif()

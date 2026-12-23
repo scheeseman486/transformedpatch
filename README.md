@@ -86,7 +86,7 @@ cmake --build --preset release
 
 - `Launcher.exe`, with the fix built in, and `LauncherArt.pak` (copied from the repository);
 - `fix/`: the fix's loader and patch;
-- the release zips, `TransformedPatch-<version>.zip` and `TransformedFix-<version>.zip`.
+- the release zips, `Recommended-TransformedPatch-<version>.zip` and `TransformedFix-<version>.zip`.
 
 The `debug` preset builds with symbols, and `--target release_zip` zips a debug build too.
 
