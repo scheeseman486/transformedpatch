@@ -13,6 +13,7 @@
 #include "../fix/block_online.h"
 #include <string>
 #include <vector>
+#include "miku.h"
 typedef DWORD u32;
 const u32 CALLSITE = 0x4937d0;                                                      // the one call that builds a menu screen
 
@@ -207,6 +208,7 @@ static void miiPicture() {
     for (auto& e : p) poke(e.at, e.now, e.n);
     LOG("Mii picture: ok");
 }
+static void note(const char* f, ...) { if (!logFile) return; va_list a; va_start(a, f); vfprintf(logFile, f, a); va_end(a); fputc('\n', logFile); fflush(logFile); }
 static void install() {
     if (!ready()) { LOG("unknown game version, nothing patched"); return; }
     // Online play is off whenever the racers are in, patch on or off (block_online.h).
@@ -215,6 +217,7 @@ static void install() {
     BYTE j[9] = {0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90, 0x90}; *(u32*)(j + 1) = (u32)switchThunk - (0x849601 + 5); poke(0x849601, j, 9);
     u32 d = (u32)dropThunk; poke(0xab41ec, &d, 4);
     u32 r = (u32)buildThunk - (CALLSITE + 5); poke(CALLSITE + 1, &r, 4); LOG("installed"); miiPicture();
+    miku::install(note, poke);
 }
 // Patch from the game's first use of SHGetFolderPathW: on its main thread, after the exe has unpacked itself. From another
 // thread, poke() could put back the unpacker's own page protection, and the game then crashed running that page.

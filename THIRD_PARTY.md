@@ -40,6 +40,15 @@ This is an informal statement, not a licence.
 
 **Avatar and Mii racers (not redistributed):** the launcher converts them on the user's own machine, from the user's own Xbox 360 disc image. The keys for the game's archives are read from the user's own copy of the game. Neither the disc's contents nor the keys are in the launcher or this repository.
 
+**Hatsune Miku (not redistributed):** the launcher downloads two mods from GameBanana to the user's own machine when they ask for it, or takes copies they downloaded themselves, and converts them there. Both are under CC BY-NC-ND 4.0, so no part of them, changed or not, is in the launcher or this repository. The install pop-up names the authors and links to both pages.
+
+| Mod | Author | Source |
+|---|---|---|
+| Model, menu pictures | Aucratic | https://gamebanana.com/mods/533965 (file 1254068) |
+| Voice, announcer lines, music | TheLightning | https://gamebanana.com/sounds/82550 (file 1543309) |
+
+Hatsune Miku is a character of Crypton Future Media.
+
 **Old launcher images (not redistributed):** colours were sampled from the old launcher's `Images\*.png` and `ASN Logo.bmp` for the palette. No pixels from those files are copied.
 
 ## Controller data (embedded in the exe)

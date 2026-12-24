@@ -15,6 +15,7 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 - **Application native supersampling** FXAA remains but if you have the GPU horsepower, this cleans up aliasing substantially.
 - **HDR output** with real highlights from the game's own lighting, separate brightness for the scene and the interface, and settings you can change mid-race. Off by default.
 - **WiiU Mii and Xbox 360 Avatar racers added to the roster** requires a copy of the Xbox 360 version. Doesn't overwrite existing racers.
+- **Hatsune Miku as an extra racer**, downloaded and installed for you from two mods on GameBanana. Danica Patrick stays.
 - **A few other smaller fixes here and there** like explicit support for anisotropic filtering and full detail split-screen.
 
 You need a legally owned copy of the game on Steam. Transformed Patch contains no game code or game data.
@@ -26,11 +27,11 @@ It has two parts bundled together, though each works without the other:
 
 ## The new launcher
 
-The original game's launcher was pretty broken. Controller support was "handled" using mouse emulation and it's been known to crash on some setups. The new launcher is entirely new, runs at desktop resolution in fullscreen by default and has more traditional controller input. It also contains the patch and Avatar/Mii racer importer.
+The original game's launcher was pretty broken. Controller support was "handled" using mouse emulation and it's been known to crash on some setups. The new launcher is entirely new, runs at desktop resolution in fullscreen by default and has more traditional controller input. It also contains the patch, the Avatar/Mii racer importer and the Hatsune Miku installer.
 
 - **Graphics:** Parity with the original game, the refresh rate stays locked to 60 Hz unless patched with Transformed Fix.
 - **Controls:** Controllers are detected and bound automatically, with button prompts for Xbox, PlayStation and Nintendo layouts. Race controls can be rebound on each controller and the keyboard; menu buttons cannot be rebound for the moment.
-- **Patch:** sets up Transformed Fix, removes or reinstalls it and allows you to configure it. Additional graphics options are configurable here when Transformed Fix is applied and it contains the option to import Avatar and Mii racers from your own Xbox 360 copy of the game (see below).
+- **Patch:** sets up Transformed Fix, removes or reinstalls it and allows you to configure it. Additional graphics options are configurable here when Transformed Fix is applied and it contains the option to import Avatar and Mii racers from your own Xbox 360 copy of the game, and to add Hatsune Miku (see below).
 - **Settings:** allows you to configure the game's language, set an auto launch countdown and change the launcher's own window config (fullscreen or windowed).
 
 Mouse cursor, keyboard or a controller works fine. Touch is untested, but *should* work. Let me know!
@@ -86,6 +87,17 @@ On the Patch page, choose **Import from disc**. If you place your disc image in 
 
 The Xbox 360 Avatar and Mii character assets aren't available, but the game has placeholder assets that are used instead. The Avatar racer uses a generic blue hologram that is supplied with the game. I had to get a bit more creative with the Mii racer, the game includes a body with a custom race suit, but no head. So I used the skull from the electrocution animation and a snazzy unused (I think? there was no material assigned to it) chauffeur hat. Spooky.
 
+## Hatsune Miku
+
+On the Patch page, choose **Download and install** next to Hatsune Miku. The launcher downloads two mods from GameBanana (251 MB), turns them into a racer of her own and switches her on. If you already have the two downloads, or want to get them yourself, choose **Install from zip files** instead and pick them: `hatsune_miku_58f4f.zip` and `hatsune_miku_voice_replacement_mod_v11_1512f.rar`, left as they are. A switch turns her off and on afterwards. Needs Transformed Fix; as with Avatar and Mii, online play then needs the patch's own online mode.
+
+All credit goes to the people who made the mods:
+
+- Model: [Aucratic](https://gamebanana.com/mods/533965)
+- Audio: [TheLightning](https://gamebanana.com/sounds/82550)
+
+The mods replace Danica Patrick. Here Miku gets a slot of her own instead, with her own car, voice, announcer lines, All-Star music and menu pictures, and Danica keeps hers. None of the mods' files are in the launcher.
+
 ## Build
 
 Needs mingw-w64 for i686, CMake 3.25 or later, Ninja, Python 3, and Wine to compile the fix's shaders.
@@ -112,7 +124,7 @@ The first configure downloads SDL3, Dear ImGui, FreeType, libwebp and DXVK into 
 - `src/app/`, `src/launch/`: `Launcher.exe`'s commands, the profile, installing the fix, the launch.
 - `src/ui/`: the window: SDL3, Dear ImGui's draw lists, the screens.
 - `src/fix/`: Transformed Fix: the loader, the patch and its shaders.
-- `src/racers/`: the Avatar and Mii import: disc and archive readers, the converter, the install.
+- `src/racers/`: the added racers. The Avatar and Mii import (disc and archive readers, the converter), Hatsune Miku's download and conversion (`miku.cpp`, `unpack.cpp`), and the install.
 - `src/gridext/`: `gridext.asi`, the wider character grid, built into the exe.
 - `assets/`: fonts, the controller database, and the fix's settings file and readme.
 - `third_party/`: vendored libraries, unmodified.

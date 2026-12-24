@@ -68,22 +68,29 @@ void watchGame(unsigned ms) {
     g_game = nullptr;
 }
 
-void openFolder(const std::wstring& folder) {
+namespace {
+
+void openOutside(const std::wstring& what) {
     if (win::isWine()) {
-        // winebrowser hands the path to the host's xdg-open.
-        std::wstring cmd = L"winebrowser.exe " + quoteArg(folder);
+        // winebrowser hands it to the host's xdg-open.
+        std::wstring cmd = L"winebrowser.exe " + quoteArg(what);
         STARTUPINFOW si{};
         si.cb = sizeof si;
         PROCESS_INFORMATION pi{};
         if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
-            log::write("opened %s with winebrowser", win::u8(folder).c_str());
+            log::write("opened %s with winebrowser", win::u8(what).c_str());
             return;
         }
-        log::write("winebrowser failed (%lu); using Explorer", static_cast<unsigned long>(GetLastError()));
+        log::write("winebrowser failed (%lu); using the shell", static_cast<unsigned long>(GetLastError()));
     }
-    ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    ShellExecuteW(nullptr, L"open", what.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
+
+} // namespace
+
+void openFolder(const std::wstring& folder) { openOutside(folder); }
+void openPage(const std::wstring& url) { openOutside(url); }
 
 } // namespace tl

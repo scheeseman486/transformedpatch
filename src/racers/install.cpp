@@ -4,6 +4,7 @@
 #include "platform/paths.h"
 #include "platform/win.h"
 #include "racers/convert.h"
+#include "racers/miku.h"
 
 #include <windows.h>
 
@@ -42,16 +43,28 @@ struct RacerTable {
     u32 offset = 0, size = 0;
     std::string file;      // the whole archive, when read for writing
     Bytes plain;
-    std::size_t value[4] = {};  // avatar available, avatar unlocked, mii available, mii unlocked
-    bool on() const {
+    // The fields to switch, by Who. Avatar and Mii: available and unlocked, each. Miku's entry
+    // (Charmy Bee) is unlocked in the stock table; only its availability changes.
+    std::vector<std::size_t> value[2];
+    bool on(Who who) const {
         bool bad = false;
         const Data d(plain, &bad);
-        for (std::size_t v : value)
+        for (std::size_t v : value[static_cast<int>(who)])
             if (d.le32(v) != 1)
                 return false;
         return !bad;
     }
+    // Any of the fields is set.
+    bool any(Who who) const {
+        bool bad = false;
+        const Data d(plain, &bad);
+        for (std::size_t v : value[static_cast<int>(who)])
+            if (d.le32(v) != 0)
+                return true;
+        return bad;
+    }
 };
+constexpr Who other(Who who) { return who == Who::Miku ? Who::AvatarMii : Who::Miku; }
 
 std::string readTable(const std::wstring& gameDir, RacerTable& t, bool whole) {
     if (!readGameKeys(gameDir + L"\\" + kGameExeName, t.keys))
@@ -84,30 +97,34 @@ std::string readTable(const std::wstring& gameDir, RacerTable& t, bool whole) {
     bool bad = false;
     const Data d(t.plain, &bad);
     const u32 count = d.le32(0x64);
-    const u32 names[2] = {jenkins("avatar"), jenkins("mii")};
+    const u32 names[3] = {jenkins("avatar"), jenkins("mii"), jenkins("charmybee")};
     const u32 hAvail = jenkins("AvailableOnPc"), hUnlocked = jenkins("Unlocked");
-    bool found[2] = {false, false};
+    int found = 0;
+    for (auto& v : t.value)
+        v.clear();
     for (u32 i = 0; i < count && i < 4096 && !bad; ++i) {
         const u32 r = d.le32(0x68 + 4 * static_cast<std::size_t>(i));
-        for (int k = 0; k < 2; ++k)
+        for (int k = 0; k < 3; ++k)
             if (d.le32(static_cast<std::size_t>(r) + 4) == names[k]) {
                 if (d.le32(static_cast<std::size_t>(r) + 1032) != hAvail ||
                     d.le32(static_cast<std::size_t>(r) + 1476) != hUnlocked)
                     return kWrongGame;
-                t.value[2 * k] = static_cast<std::size_t>(r) + 1040;
-                t.value[2 * k + 1] = static_cast<std::size_t>(r) + 1484;
-                d.le32(t.value[2 * k + 1]);  // in range
-                found[k] = true;
+                auto& v = t.value[static_cast<int>(k == 2 ? Who::Miku : Who::AvatarMii)];
+                v.push_back(static_cast<std::size_t>(r) + 1040);
+                if (k != 2)
+                    v.push_back(static_cast<std::size_t>(r) + 1484);
+                d.le32(static_cast<std::size_t>(r) + 1484);  // in range
+                found |= 1 << k;
             }
     }
-    if (bad || !found[0] || !found[1])
+    if (bad || found != 7)
         return kWrongGame;
     return "";
 }
 
-// Writes both racers on or off into the archive, as a whole new file.
-std::string writeTable(RacerTable& t, bool on) {
-    for (std::size_t v : t.value)
+// Writes them on or off into the archive, as a whole new file.
+std::string writeTable(RacerTable& t, Who who, bool on) {
+    for (std::size_t v : t.value[static_cast<int>(who)])
         put32(t.plain, v, on ? 1 : 0);
     const Bytes enc = zatEncode(t.plain, t.keys.zat);
     std::string file = t.file;
@@ -192,20 +209,25 @@ void undo(const std::wstring& gameDir, const RacerTable& t, Journal& j) {
 
 std::wstring stagedPath(const std::wstring& staging, int i) { return staging + L"\\" + std::to_wstring(i) + L".spc"; }
 
-std::string commit(const std::wstring& gameDir, const std::string& plugin, RacerTable& t, Journal& j) {
+struct NewFile {
+    std::wstring target, staged;
+};
+
+std::string commit(const std::wstring& gameDir, Who who, const std::vector<NewFile>& files, const std::string& plugin,
+                   RacerTable& t, Journal& j) {
     const std::wstring staging = stagingDir(gameDir);
-    for (int i = 0; i < kFiles; ++i) {
-        const std::wstring target = installedPath(gameDir, i);
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        const std::wstring& target = files[i].target;
         if (!makeParents(gameDir + L"\\Data", target, j.dirs))
             return kCantWrite;
         Journal::Moved m{target, {}};
         if (win::fileExists(target)) {
-            m.backup = staging + L"\\old" + std::to_wstring(i) + L".spc";
+            m.backup = staging + L"\\" + std::to_wstring(i) + L".old";
             if (!MoveFileExW(target.c_str(), m.backup.c_str(), MOVEFILE_REPLACE_EXISTING))
                 return kCantWrite;
         }
         j.files.push_back(m);
-        if (!MoveFileExW(stagedPath(staging, i).c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING))
+        if (!MoveFileExW(files[i].staged.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING))
             return kCantWrite;
     }
     j.gridHad = win::readFile(gridPath(gameDir), j.gridOld);
@@ -214,13 +236,29 @@ std::string commit(const std::wstring& gameDir, const std::string& plugin, Racer
         if (!win::writeFileAtomic(gridPath(gameDir), plugin))
             return kCantWrite;
     }
-    if (!t.on()) {
+    if (!t.on(who)) {
         j.tableOld = t.file;
         j.tableWritten = true;
-        if (std::string e = writeTable(t, true); !e.empty())
+        if (std::string e = writeTable(t, who, true); !e.empty())
             return e;
     }
     return "";
+}
+
+// Moves the staged files in and turns the racers on; cancelled or failed, everything goes back.
+// Leaves no staging folder.
+std::string finish(const std::wstring& gameDir, Who who, const std::vector<NewFile>& files, const std::string& plugin,
+                   RacerTable& t, ImportProgress& progress) {
+    Journal j;
+    std::string e = commit(gameDir, who, files, plugin, t, j);
+    if (e.empty() && progress.cancel.load())
+        e = kCancelled;  // a cancel during the last step still puts everything back
+    if (!e.empty())
+        undo(gameDir, t, j);
+    removeTree(stagingDir(gameDir));
+    if (e.empty())
+        progress.set(1.f);
+    return e;
 }
 
 // The disc has every package the import reads.
@@ -260,18 +298,22 @@ std::wstring findDiscImage(const std::wstring& gameDir) {
     return L"";
 }
 
-RacerStatus racerStatus(const std::wstring& gameDir) {
+RacerStatus racerStatus(const std::wstring& gameDir, Who who) {
     RacerStatus s;
     s.installed = true;
-    for (int i = 0; i < kFiles; ++i)
-        if (!win::fileExists(installedPath(gameDir, i)))
-            s.installed = false;
+    if (who == Who::Miku) {
+        for (const std::wstring& f : mikuInstalledFiles())
+            s.installed = s.installed && win::fileExists(gameDir + L"\\Data\\" + f);
+    } else {
+        for (int i = 0; i < kFiles; ++i)
+            s.installed = s.installed && win::fileExists(installedPath(gameDir, i));
+    }
     RacerTable t;
-    s.enabled = readTable(gameDir, t, false).empty() && t.on();
+    s.enabled = readTable(gameDir, t, false).empty() && t.on(who);
     return s;
 }
 
-std::string setRacersEnabled(const std::wstring& gameDir, bool on) {
+std::string setRacersEnabled(const std::wstring& gameDir, Who who, bool on) {
     RacerTable t;
     if (std::string e = readTable(gameDir, t, true); !e.empty())
         return e;
@@ -286,8 +328,8 @@ std::string setRacersEnabled(const std::wstring& gameDir, bool on) {
         const bool write = !had || old != plugin;
         if (write && !win::writeFileAtomic(grid, plugin))
             return kCantWrite;
-        if (!t.on()) {
-            if (std::string e = writeTable(t, true); !e.empty()) {
+        if (!t.on(who)) {
+            if (std::string e = writeTable(t, who, true); !e.empty()) {
                 if (write) {
                     if (had)
                         win::writeFileAtomic(grid, old);
@@ -299,17 +341,10 @@ std::string setRacersEnabled(const std::wstring& gameDir, bool on) {
         }
         return "";
     }
-    bool any = false;
-    {
-        bool bad = false;
-        const Data d(t.plain, &bad);
-        for (std::size_t v : t.value)
-            any = any || d.le32(v) != 0;
-    }
-    if (any)
-        if (std::string e = writeTable(t, false); !e.empty())
+    if (t.any(who))
+        if (std::string e = writeTable(t, who, false); !e.empty())
             return e;
-    if (win::fileExists(grid) && !DeleteFileW(grid.c_str()))
+    if (!t.any(other(who)) && win::fileExists(grid) && !DeleteFileW(grid.c_str()))
         return kCantWrite;
     return "";
 }
@@ -381,16 +416,85 @@ std::string importRacers(const std::wstring& gameDir, const std::wstring& image,
         return kCancelled;
     }
 
-    Journal j;
-    std::string e = commit(gameDir, plugin, table, j);
-    if (e.empty() && cancelled())
-        e = kCancelled;  // a cancel during the last step still puts everything back
-    if (!e.empty())
-        undo(gameDir, table, j);
+    std::vector<NewFile> files;
+    for (int i = 0; i < kFiles; ++i)
+        files.push_back({installedPath(gameDir, i), stagedPath(staging, i)});
+    return finish(gameDir, Who::AvatarMii, files, plugin, table, progress);
+}
+
+std::string installMiku(const std::wstring& gameDir, ImportProgress& progress, const std::wstring& model, const std::wstring& voice) {
+    auto cancelled = [&] { return progress.cancel.load(); };
+    RacerTable table;
+    if (std::string e = readTable(gameDir, table, true); !e.empty())
+        return e;
+    const std::string plugin = unpackAsset("gridext.asi");
+    if (plugin.empty())
+        return "This build lacks the character grid plugin.";
+
+    const std::wstring staging = stagingDir(gameDir);
     removeTree(staging);
-    if (e.empty())
-        progress.set(1.f);
-    return e;
+    if (!CreateDirectoryW(staging.c_str(), nullptr))
+        return kCantWrite;
+    auto stop = [&](const std::string& e) {
+        removeTree(staging);
+        return cancelled() ? std::string(kCancelled) : e;
+    };
+    // The downloads, plus as much again for what they turn into.
+    ULARGE_INTEGER room;
+    if (GetDiskFreeSpaceExW(staging.c_str(), &room, nullptr, nullptr) && room.QuadPart < (400ull << 20))
+        return stop("The game's drive needs 400 MB free.");
+
+    // Both downloads are three quarters of the bar, whatever the connection. Checking the user's
+    // own copies is quick.
+    std::wstring files[2] = {model, voice};
+    const bool own = !model.empty() || !voice.empty();
+    const float got = own ? 0.15f : 0.75f;
+    const DownloadSpec* const specs[2] = {&kMikuModel, &kMikuVoice};
+    const double total = static_cast<double>(kMikuModel.size + kMikuVoice.size);
+    u64 before = 0;
+    progress.downloading = !own;
+    for (int i = 0; i < 2; ++i) {
+        const auto step = [&](u64 n) {
+            progress.set(got * static_cast<float>(static_cast<double>(before + n) / total));
+            return !cancelled();
+        };
+        if (own) {
+            const std::string name = i ? "The audio file" : "The model file";
+            File f;
+            if (!f.open(files[i]))
+                return stop(name + " can't be opened.");
+            if (f.size() != specs[i]->size || sha256File(files[i], step) != specs[i]->sha256)
+                return stop(name + " isn't the right one, or its download isn't complete.");
+        } else {
+            files[i] = staging + (i ? L"\\voice.rar" : L"\\model.zip");
+            DownloadResult r = download(*specs[i], files[i], step);
+            if (r == DownloadResult::NoConnection && !cancelled())
+                r = download(*specs[i], files[i], step);  // once more: connections break off
+            switch (r) {
+            case DownloadResult::Ok: break;
+            case DownloadResult::Cancelled: return stop(kCancelled);
+            case DownloadResult::NoConnection:
+                return stop(progress.done.load() > 0 ? "The download from GameBanana broke off." : "GameBanana can't be reached.");
+            case DownloadResult::Refused: return stop("GameBanana didn't offer the download.");
+            case DownloadResult::Changed: return stop("The mod on GameBanana has changed. This version can't install it.");
+            case DownloadResult::CantWrite: return stop(kCantWrite);
+            }
+        }
+        before += specs[i]->size;
+    }
+    progress.downloading = false;
+
+    std::vector<MikuFile> converted;
+    const std::string e = convertMiku(gameDir, files[0], files[1], staging, converted, [&](float f) {
+        progress.set(got + (0.97f - got) * f);
+        return !cancelled();
+    });
+    if (!e.empty() || cancelled())
+        return stop(e);
+    std::vector<NewFile> put;
+    for (const MikuFile& f : converted)
+        put.push_back({gameDir + L"\\Data\\" + f.path, f.from});
+    return finish(gameDir, Who::Miku, put, plugin, table, progress);
 }
 
 } // namespace tl::racers

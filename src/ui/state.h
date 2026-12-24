@@ -35,7 +35,9 @@ struct PadView {
     bool rebindable() const { return device >= 0 && sdlId != 0 && bind.layoutKnown; }
 };
 
-// The Avatar and Mii racers on the Patch page (docs/PLAN.md §6, Racers).
+// A set of extra racers on the Patch page (docs/PLAN.md §6, Racers): Avatar and Mii, or Hatsune
+// Miku, who is downloaded instead of imported and goes straight to Running, or is made from
+// downloads the user already has (Files).
 struct RacersView {
     bool known = false;  // status read (at start, on the worker)
     bool installed = false;
@@ -44,12 +46,16 @@ struct RacersView {
     std::string error;     // the last switch failure, under the row
     // The import: a disc image beside the game is offered first (Found), else the file
     // prompt opens (Choosing covers the search too); then a popover with the progress and
-    // the result.
-    enum class Stage { None, Choosing, Found, Running, Cancelling, Done, Failed };
+    // the result. Miku from the user's own downloads starts with a popover asking for both (Files).
+    enum class Stage { None, Choosing, Found, Files, Running, Cancelling, Done, Failed };
     Stage stage = Stage::None;
     std::string found;  // the disc image beside the game, UTF-8
     float progress = 0;
-    std::string message;  // why it failed
+    bool downloading = false;  // Miku: Running, and still at the download
+    bool fromFiles = false;    // Miku: from the user's own downloads
+    std::string files[2];      // those: the model and the audio, UTF-8, "" until chosen
+    bool prompting = false;    // Files: the file prompt is up
+    std::string message;       // why it failed
     bool popover() const { return stage >= Stage::Found; }
     bool importing() const { return stage == Stage::Choosing || stage == Stage::Running || stage == Stage::Cancelling; }
 };
@@ -97,6 +103,7 @@ struct AppState {
     bool requestWindowMode = false;  // prefs.windowed changed
     unsigned requestIdentify = 0;    // SDL joystick id to rumble
     int requestOpenFolder = 0;       // 1 settings, 2 game
+    const wchar_t* requestOpenPage = nullptr;  // a web page, for the browser
     bool requestReset = false;
     bool requestRebind = false;  // custom bindings changed in launcher.ini
     bool requestImport = false;  // look for a disc image beside the game, else open the file prompt
@@ -104,9 +111,18 @@ struct AppState {
     bool requestBrowse = false;    // open the file prompt
     bool requestCancelImport = false;
     int requestRacers = -1;  // switch the racers off (0) or on (1)
+    bool requestMiku = false;     // download and install Hatsune Miku
+    bool requestMikuFiles = false;     // open the popover that asks for the downloads
+    int requestMikuFile = -1;          // open the file prompt for the model (0) or the audio (1)
+    bool requestUseMikuFiles = false;  // install from miku.files
+    int requestMikuSwitch = -1;   // switch her off (0) or on (1)
     int requestFix = -1;     // remove (0) or install (1) Transformed Fix
 
-    RacersView racers;
+    RacersView racers, miku;
+    // One popover at a time: whichever set is being installed.
+    bool racersPopover() const { return racers.popover() || miku.popover(); }
+    bool racersImporting() const { return racers.importing() || miku.importing(); }
+    bool racersBusy() const { return racers.busy || miku.busy; }
     FixView fix;
     std::string onlineCode;  // what players compare to race online (fix/content_id.h); empty until read
     bool onlineUnreadable = false;  // the game's files couldn't be read: online stays off

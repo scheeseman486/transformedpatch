@@ -179,6 +179,28 @@ bool actionRow(Ctx& c, Id id, Rect r, std::string_view label, std::string_view a
     return s.activated;
 }
 
+int actionRow2(Ctx& c, const Id (&ids)[2], Rect r, std::string_view label, const char* const (&actions)[2]) {
+    rowBackground(c, r, {}, label);
+    const Painter& p = c.p;
+    const float gap = 10, tw[2] = {p.textWidth(Font::SemiBold, 17, actions[0]), p.textWidth(Font::SemiBold, 17, actions[1])};
+    const float pad = 16 + 6 + 18 + 14;
+    int chosen = -1;
+    float x = r.r() - 12 - tw[0] - tw[1] - 2 * pad - gap;
+    for (int i = 0; i < 2; ++i) {
+        const Rect pill{x, r.cy() - 19, tw[i] + pad, 38};
+        const ItemState s = c.ui.item(ids[i], pill);
+        p.box(pill, s.hovered ? col::HoverFill : col::White, s.hovered || s.focused ? col::Blue : col::Border, 10, 1);
+        if (s.ring)
+            p.ring(pill, 10);
+        p.text(Font::SemiBold, 17, pill.x + 16, r.y, col::Blue, actions[i], 0, r.h);
+        p.icon(Icon::ChevronRight, pill.r() - 14 - 18, r.cy() - 9, 18, col::Blue, 2.4f);
+        if (s.activated)
+            chosen = i;
+        x = pill.r() + gap;
+    }
+    return chosen;
+}
+
 void lockedRow(Ctx& c, Rect r, std::string_view label, std::string_view value) {
     c.p.fill(r, col::White, metric::RowRadius);
     dashedBorder(c.p, r, col::Border, metric::RowRadius);

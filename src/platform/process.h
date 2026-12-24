@@ -22,5 +22,7 @@ void watchGame(unsigned ms);
 // Opens a folder in the file manager: the host's under Wine (through winebrowser),
 // Explorer on Windows.
 void openFolder(const std::wstring& folder);
+// Opens a web page in the browser, likewise.
+void openPage(const std::wstring& url);
 
 } // namespace tl

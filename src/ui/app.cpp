@@ -69,6 +69,9 @@ struct PageSpec {
     int player = 0;
     RacersView::Stage racers = RacersView::Stage::None;  // "found", "import", "imported", "importfail"
     bool noRacers = false;                               // "noracers": as before an import
+    RacersView::Stage miku = RacersView::Stage::None;    // "miku", "mikudone", "mikufail", "mikufiles"
+    bool mikuDownloading = false;                        // "mikudownload"
+    bool mikuChosen = false;                             // "mikuchosen": "mikufiles" with both files chosen
 };
 
 PageSpec parsePageSpec(const std::string& spec) {
@@ -98,6 +101,12 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "importfail") { ps.page = Page::Patch; ps.racers = RacersView::Stage::Failed; }
         else if (t == "found") { ps.page = Page::Patch; ps.racers = RacersView::Stage::Found; }
         else if (t == "noracers") ps.noRacers = true;
+        else if (t == "miku") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Running; }
+        else if (t == "mikudownload") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Running; ps.mikuDownloading = true; }
+        else if (t == "mikudone") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Done; }
+        else if (t == "mikufiles") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Files; }
+        else if (t == "mikuchosen") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Files; ps.mikuChosen = true; }
+        else if (t == "mikufail") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Failed; }
         else if (t.size() == 2 && t[0] == 'p' && t[1] >= '1' && t[1] <= '4') ps.player = t[1] - '1';
         pos = end + 1;
     }
@@ -183,15 +192,23 @@ private:
     int screenshot();
     // The Avatar and Mii racers (docs/PLAN.md §6, Racers).
     void refreshRacers(bool repair = false);
-    void switchRacers(bool on);
+    void switchRacers(racers::Who who, bool on);
     void refreshOnlineCode();
     void updateFix();
     void changeFix(bool install);
     void lookForImage();
     void chooseImage();
-    void startImport(const std::wstring& image);
+    void chooseMikuFile(int which);
+    // From the disc image, or for Miku from the user's own downloads, else from GameBanana.
+    void startImport(racers::Who who, const std::wstring& file = L"", const std::wstring& audio = L"");
+    RacersView& view(racers::Who who) { return who == racers::Who::Miku ? st_.miku : st_.racers; }
+    // The control on the Patch page that a set's popover came from.
+    Id racersRow(racers::Who who) const {
+        return makeId(who != racers::Who::Miku ? "racers" : st_.miku.fromFiles && !st_.miku.installed ? "mikufiles" : "miku");
+    }
     void finishImport();
     static void SDLCALL imageChosen(void* self, const char* const* files, int filter);
+    static void SDLCALL mikuFileChosen(void* self, const char* const* files, int filter);
     static int SDLCALL importMain(void* self);
 
     Profile& prof_;
@@ -235,15 +252,17 @@ private:
     bool screenshot_ = false;
     Id pageFocus_[6] = {};
     Uint64 lastFrame_ = 0;
-    // The racer import, on a thread of its own so the worker stays free for controller scans.
+    // The racer import or download, on a thread of its own so the worker stays free for controller scans.
     struct ImportJob {
-        std::wstring gameDir, image;
+        racers::Who who = racers::Who::AvatarMii;
+        std::wstring gameDir, file, audio;
         racers::ImportProgress progress;
         std::string result;
     };
     std::unique_ptr<ImportJob> import_;
     SDL_Thread* importThread_ = nullptr;
     bool quitAfterImport_ = false;
+    int mikuFile_ = 0;      // the one the file prompt is asking for: the model or the audio
     int importShown_ = -1;  // the percentage on screen
 };
 
@@ -365,8 +384,9 @@ void App::changeFix(bool install) {
             error = fix::installFix(dir);
         } else {
             // The racers need the fix's loader for their grid plugin: off first.
-            if (racers::racerStatus(dir).enabled)
-                error = racers::setRacersEnabled(dir, false);
+            for (const racers::Who who : {racers::Who::AvatarMii, racers::Who::Miku})
+                if (error.empty() && racers::racerStatus(dir, who).enabled)
+                    error = racers::setRacersEnabled(dir, who, false);
             if (error.empty())
                 error = fix::removeFix(dir);
         }
@@ -392,17 +412,22 @@ void App::changeFix(bool install) {
 void App::refreshRacers(bool repair) {
     const std::wstring dir = prof_.paths.gameDir;
     worker_.post([this, dir, repair] {
-        const racers::RacerStatus s = racers::racerStatus(dir);
+        const racers::RacerStatus s[2] = {racers::racerStatus(dir, racers::Who::AvatarMii),
+                                          racers::racerStatus(dir, racers::Who::Miku)};
         // While they're on, the grid plugin must be there and current: an older or deleted
         // one leaves the character select broken.
-        if (repair && s.installed && s.enabled)
-            if (const std::string e = racers::setRacersEnabled(dir, true); !e.empty())
-                log::write("racers: grid plugin: %s", e.c_str());
-        worker_.toMain([this, s] {
-            st_.racers.known = true;
-            st_.racers.installed = s.installed;
-            if (!st_.racers.busy)
-                st_.racers.enabled = s.enabled;
+        for (int i = 0; i < 2 && repair; ++i)
+            if (s[i].installed && s[i].enabled)
+                if (const std::string e = racers::setRacersEnabled(dir, static_cast<racers::Who>(i), true); !e.empty())
+                    log::write("racers: grid plugin: %s", e.c_str());
+        worker_.toMain([this, a = s[0], b = s[1]] {
+            for (int i = 0; i < 2; ++i) {
+                RacersView& r = view(static_cast<racers::Who>(i));
+                r.known = true;
+                r.installed = i ? b.installed : a.installed;
+                if (!r.busy)
+                    r.enabled = i ? b.enabled : a.enabled;
+            }
             redraw_ = std::max(redraw_, 1);
             refreshOnlineCode();
         });
@@ -425,19 +450,20 @@ void App::refreshOnlineCode() {
     });
 }
 
-void App::switchRacers(bool on) {
+void App::switchRacers(racers::Who who, bool on) {
     const std::wstring dir = prof_.paths.gameDir;
-    log::write("racers: turning %s", on ? "on" : "off");
-    worker_.post([this, dir, on] {
-        const std::string error = racers::setRacersEnabled(dir, on);
-        const racers::RacerStatus s = racers::racerStatus(dir);
-        worker_.toMain([this, error, s] {
+    log::write("%s: turning %s", who == racers::Who::Miku ? "miku" : "racers", on ? "on" : "off");
+    worker_.post([this, dir, who, on] {
+        const std::string error = racers::setRacersEnabled(dir, who, on);
+        const racers::RacerStatus s = racers::racerStatus(dir, who);
+        worker_.toMain([this, error, who, s] {
             if (!error.empty())
                 log::write("racers: %s", error.c_str());
-            st_.racers.busy = false;
-            st_.racers.error = error;
-            st_.racers.installed = s.installed;
-            st_.racers.enabled = s.enabled;
+            RacersView& r = view(who);
+            r.busy = false;
+            r.error = error;
+            r.installed = s.installed;
+            r.enabled = s.enabled;
             redraw_ = std::max(redraw_, 2);
             refreshOnlineCode();
         });
@@ -485,32 +511,70 @@ void SDLCALL App::imageChosen(void* self, const char* const* files, int) {
         } else if (path.empty()) {
             app->st_.racers.stage = RacersView::Stage::None;  // closed without a choice
         } else {
-            app->startImport(win::wide(path));
+            app->startImport(racers::Who::AvatarMii, win::wide(path));
         }
         app->redraw_ = 2;
     });
 }
 
-void App::startImport(const std::wstring& image) {
+void App::chooseMikuFile(int which) {
+    static const SDL_DialogFileFilter kFilters[2][2] = {{{"Zip file", "zip"}, {"All files", "*"}},
+                                                        {{"RAR file", "rar"}, {"All files", "*"}}};
+    mikuFile_ = which;
+    st_.miku.prompting = true;
+    SDL_ShowOpenFileDialog(&App::mikuFileChosen, this, window_, kFilters[which], 2, nullptr, false);
+}
+
+void SDLCALL App::mikuFileChosen(void* self, const char* const* files, int) {
+    auto* app = static_cast<App*>(self);
+    const bool failed = !files;
+    std::string path = files && files[0] ? files[0] : "";
+    std::string why = failed ? SDL_GetError() : "";
+    app->worker_.toMain([app, failed, path = std::move(path), why = std::move(why)] {
+        RacersView& r = app->st_.miku;
+        r.prompting = false;
+        if (failed) {
+            log::write("miku: file prompt: %s", why.c_str());
+            r.stage = RacersView::Stage::Failed;
+            r.message = "The file prompt didn't open.";
+        } else if (!path.empty()) {
+            r.files[app->mikuFile_] = path;
+            // On to what's left to do.
+            app->ui_.setFocus(makeId(r.files[0].empty() ? "mikumodelfile" : r.files[1].empty() ? "mikuaudiofile" : "filescontinue"));
+        }
+        app->redraw_ = 2;
+    });
+}
+
+void App::startImport(racers::Who who, const std::wstring& file, const std::wstring& audio) {
+    RacersView& r = view(who);
     import_ = std::make_unique<ImportJob>();
+    import_->who = who;
     import_->gameDir = prof_.paths.gameDir;
-    import_->image = image;
-    st_.racers.stage = RacersView::Stage::Running;
-    st_.racers.progress = 0;
-    st_.racers.error.clear();
-    log::write("racers: import from %s", win::u8(image).c_str());
+    import_->file = file;
+    import_->audio = audio;
+    r.stage = RacersView::Stage::Running;
+    r.progress = 0;
+    r.downloading = who == racers::Who::Miku && file.empty();
+    r.error.clear();
+    import_->progress.downloading = r.downloading;
+    if (who == racers::Who::Miku)
+        log::write("miku: installing from %s", file.empty() ? "GameBanana" : (win::u8(file) + " and " + win::u8(audio)).c_str());
+    else
+        log::write("racers: import from %s", win::u8(file).c_str());
     importThread_ = SDL_CreateThread(&App::importMain, "racers", this);
     if (!importThread_) {
         import_.reset();
-        st_.racers.stage = RacersView::Stage::Failed;
-        st_.racers.message = "The import couldn't start.";
+        r.stage = RacersView::Stage::Failed;
+        r.message = "The import couldn't start.";
     }
 }
 
 int SDLCALL App::importMain(void* self) {
     auto* app = static_cast<App*>(self);
     ImportJob& job = *app->import_;
-    job.result = racers::importRacers(job.gameDir, job.image, job.progress);
+    job.result = job.who == racers::Who::Miku ? racers::installMiku(job.gameDir, job.progress, job.file, job.audio)
+                                              : racers::importRacers(job.gameDir, job.file, job.progress);
     app->worker_.toMain([app] { app->finishImport(); });
     return 0;
 }
@@ -519,17 +583,22 @@ void App::finishImport() {
     SDL_WaitThread(importThread_, nullptr);
     importThread_ = nullptr;
     const std::string result = import_->result;
+    const racers::Who who = import_->who;
+    const char* name = who == racers::Who::Miku ? "miku" : "racers";
+    RacersView& r = view(who);
     import_.reset();
-    RacersView& r = st_.racers;
     if (result.empty()) {
-        log::write("racers: imported");
+        log::write("%s: installed", name);
         r.stage = RacersView::Stage::Done;
         r.installed = r.enabled = true;
+        r.files[0].clear();
+        r.files[1].clear();
     } else if (result == racers::kCancelled) {
-        log::write("racers: import cancelled");
+        log::write("%s: cancelled", name);
         r.stage = RacersView::Stage::None;
+        ui_.setFocus(racersRow(who));
     } else {
-        log::write("racers: import failed: %s", result.c_str());
+        log::write("%s: failed: %s", name, result.c_str());
         r.stage = RacersView::Stage::Failed;
         r.message = result;
     }
@@ -1103,10 +1172,10 @@ void App::frame() {
 
     const Page pageAtStart = st_.page;
     const Id focusAtStart = ui_.focus();
-    const bool popoverAtStart = st_.racers.popover();
+    const bool popoverAtStart = st_.racersPopover(), mikuAtStart = st_.miku.popover();
 
     // The system file prompt is up: the launcher behind it takes no input.
-    if (st_.racers.stage == RacersView::Stage::Choosing) {
+    if (st_.racers.stage == RacersView::Stage::Choosing || st_.miku.prompting) {
         const FrameInput keep = in_;
         in_ = FrameInput{};
         in_.mouse = keep.mouse;
@@ -1114,14 +1183,14 @@ void App::frame() {
     }
 
     // Page shortcuts that apply everywhere.
-    const bool modal = st_.licencesOpen || st_.racers.popover();
+    const bool modal = st_.licencesOpen || st_.racersPopover();
     if (!modal && (in_.pagePrev || in_.pageNext) &&
         (st_.page == Page::Graphics || st_.page == Page::Patch || st_.page == Page::Controls || st_.page == Page::Settings)) {
         static const Page kOrder[] = {Page::Graphics, Page::Patch, Page::Controls, Page::Settings};
         const int i = static_cast<int>(std::find(kOrder, kOrder + 4, st_.page) - kOrder);
         st_.page = kOrder[(i + (in_.pageNext ? 1 : 3)) % 4];
     }
-    if (in_.launch && !modal && !st_.racers.importing())
+    if (in_.launch && !modal && !st_.racersImporting())
         st_.requestLaunch = true;
     // Leaving the banner's page dismisses it.
     if (st_.page != Page::Main)
@@ -1137,9 +1206,12 @@ void App::frame() {
 
     glyphImages_.beginFrame(v_.s);
     Painter painter(ImGui::GetBackgroundDrawList(), v_.s, &glyphImages_);
-    if (import_)
-        st_.racers.progress = import_->progress.done.load();
-    if (st_.racers.popover()) {
+    if (import_) {
+        RacersView& r = view(import_->who);
+        r.progress = import_->progress.done.load();
+        r.downloading = import_->progress.downloading.load();
+    }
+    if (st_.racersPopover()) {
         // The Patch page underneath is inert.
         Ui inert;
         inert.beginFrame(FrameInput{}, InputMode::Mouse);
@@ -1147,8 +1219,8 @@ void App::frame() {
         st_.page = Page::Patch;
         drawPatch(under);
         st_.page = Page::Patch;
-        st_.requestImport = false;
-        st_.requestRacers = -1;
+        st_.requestImport = st_.requestMiku = st_.requestMikuFiles = false;
+        st_.requestRacers = st_.requestMikuSwitch = -1;
         ui_.beginFrame(in_, mode_);
         Ctx c{ui_, painter, v_, st_, art_};
         drawRacerImport(c);
@@ -1183,8 +1255,8 @@ void App::frame() {
         refreshOnlineCode();
 
     // Closing the racer popover gives focus back to the row it came from.
-    if (popoverAtStart && !st_.racers.popover()) {
-        ui_.setFocus(makeId("racers"));
+    if (popoverAtStart && !st_.racersPopover()) {
+        ui_.setFocus(racersRow(mikuAtStart ? racers::Who::Miku : racers::Who::AvatarMii));
         redraw_ = std::max(redraw_, 2);
     }
 
@@ -1268,6 +1340,10 @@ void App::applyRequests() {
         openFolder(st_.requestOpenFolder == 1 ? prof_.paths.sartDir : prof_.paths.gameDir);
         st_.requestOpenFolder = 0;
     }
+    if (st_.requestOpenPage) {
+        openPage(st_.requestOpenPage);
+        st_.requestOpenPage = nullptr;
+    }
     if (st_.requestReset) {
         st_.requestReset = false;
         const bool wasWindowed = prof_.prefs.windowed;
@@ -1295,13 +1371,35 @@ void App::applyRequests() {
     }
     if (st_.requestImport) {
         st_.requestImport = false;
-        if (!st_.racers.importing() && !st_.racers.popover())
+        if (!st_.racersImporting() && !st_.racersPopover() && !st_.racersBusy())
             lookForImage();
+    }
+    if (st_.requestMiku || st_.requestMikuFiles) {
+        const bool files = st_.requestMikuFiles;
+        st_.requestMiku = st_.requestMikuFiles = false;
+        if (!st_.racersImporting() && !st_.racersPopover() && !st_.racersBusy() && !st_.fix.busy) {
+            st_.miku.fromFiles = files;
+            if (files)
+                st_.miku.stage = RacersView::Stage::Files;
+            else
+                startImport(racers::Who::Miku);
+            redraw_ = std::max(redraw_, 2);
+        }
+    }
+    if (st_.requestMikuFile >= 0) {
+        if (st_.miku.stage == RacersView::Stage::Files && !st_.miku.prompting)
+            chooseMikuFile(st_.requestMikuFile);
+        st_.requestMikuFile = -1;
+    }
+    if (st_.requestUseMikuFiles) {
+        st_.requestUseMikuFiles = false;
+        if (st_.miku.stage == RacersView::Stage::Files)
+            startImport(racers::Who::Miku, win::wide(st_.miku.files[0]), win::wide(st_.miku.files[1]));
     }
     if (st_.requestUseFound) {
         st_.requestUseFound = false;
         if (st_.racers.stage == RacersView::Stage::Found)
-            startImport(win::wide(st_.racers.found));
+            startImport(racers::Who::AvatarMii, win::wide(st_.racers.found));
     }
     if (st_.requestBrowse) {
         st_.requestBrowse = false;
@@ -1312,22 +1410,26 @@ void App::applyRequests() {
         st_.requestCancelImport = false;
         if (import_) {
             import_->progress.cancel = true;
-            st_.racers.stage = RacersView::Stage::Cancelling;
+            view(import_->who).stage = RacersView::Stage::Cancelling;
         }
     }
     if (st_.requestRacers >= 0) {
-        switchRacers(st_.requestRacers == 1);
+        switchRacers(racers::Who::AvatarMii, st_.requestRacers == 1);
         st_.requestRacers = -1;
     }
+    if (st_.requestMikuSwitch >= 0) {
+        switchRacers(racers::Who::Miku, st_.requestMikuSwitch == 1);
+        st_.requestMikuSwitch = -1;
+    }
     if (st_.requestFix >= 0) {
-        if (!st_.fix.busy && !st_.racers.busy && !st_.racers.importing())
+        if (!st_.fix.busy && !st_.racersBusy() && !st_.racersImporting())
             changeFix(st_.requestFix == 1);
         st_.requestFix = -1;
     }
     if (st_.requestLaunch) {
         st_.requestLaunch = false;
         // Never while the game folder is changing.
-        if (!st_.racers.importing() && !st_.racers.popover() && !st_.fix.busy)
+        if (!st_.racersImporting() && !st_.racersPopover() && !st_.fix.busy)
             launch();
     }
     if (st_.requestQuit) {
@@ -1335,7 +1437,7 @@ void App::applyRequests() {
         if (importThread_) {
             // Closing cancels the import, which puts everything back first.
             import_->progress.cancel = true;
-            st_.racers.stage = RacersView::Stage::Cancelling;
+            view(import_->who).stage = RacersView::Stage::Cancelling;
             quitAfterImport_ = true;
             redraw_ = 2;
         } else {
@@ -1397,7 +1499,19 @@ int App::screenshot() {
         st_.countdownLeft = 2;
     }
     {
-        const racers::RacerStatus rs = racers::racerStatus(prof_.paths.gameDir);
+        const racers::RacerStatus ms = racers::racerStatus(prof_.paths.gameDir, racers::Who::Miku);
+        st_.miku.known = true;
+        st_.miku.installed = (ms.installed && !ps.noRacers) || ps.miku == RacersView::Stage::Done;
+        st_.miku.enabled = (ms.enabled && !ps.noRacers) || ps.miku == RacersView::Stage::Done;
+        st_.miku.stage = ps.miku;
+        st_.miku.downloading = ps.mikuDownloading;
+        if (ps.mikuChosen) {
+            st_.miku.files[0] = "C:\\Users\\Player\\Downloads\\hatsune_miku_58f4f.zip";
+            st_.miku.files[1] = "C:\\Users\\Player\\Downloads\\hatsune_miku_voice_replacement_mod_v11_1512f (1).rar";
+        }
+        st_.miku.progress = ps.mikuDownloading ? 0.31f : 0.86f;
+        st_.miku.message = "The download from GameBanana broke off.";
+        const racers::RacerStatus rs = racers::racerStatus(prof_.paths.gameDir, racers::Who::AvatarMii);
         st_.racers.known = true;
         st_.racers.installed = rs.installed && !ps.noRacers;
         st_.racers.enabled = rs.enabled && !ps.noRacers;

@@ -144,17 +144,20 @@ add_library(tl_win STATIC
   src/app/fix_install.cpp
   src/fix/content_id.cpp
   src/launch/game_launcher.cpp
+  src/platform/download.cpp
   src/assets/embedded.cpp
   "${CMAKE_BINARY_DIR}/generated/assets.cpp")
 target_include_directories(tl_win PUBLIC src)
 target_compile_definitions(tl_win PUBLIC UNICODE _UNICODE TL_VERSION="${TL_VERSION}")
 target_compile_options(tl_win PRIVATE -Wall -Wextra -Wshadow)
-target_link_libraries(tl_win PUBLIC tl_core tl_freetype shell32 advapi32 ole32 oleaut32 wbemuuid)
+target_link_libraries(tl_win PUBLIC tl_core tl_freetype winhttp shell32 advapi32 ole32 oleaut32 wbemuuid)
 
 # The Avatar and Mii racers, converted from the user's own Xbox 360 disc (docs/PLAN.md §6).
 # SSE2 doubles without fused multiply-add, so the arithmetic rounds as the reference tools do.
 add_library(tl_racers STATIC
   src/racers/archives.cpp
+  src/racers/unpack.cpp
+  src/racers/miku.cpp
   src/racers/spc.cpp
   src/racers/convert_nodes.cpp
   src/racers/convert_tex.cpp

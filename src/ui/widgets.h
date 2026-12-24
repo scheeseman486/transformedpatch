@@ -32,6 +32,8 @@ int optionRow(Ctx& c, Id id, Rect r, std::string_view label, std::span<const cha
 bool switchRow(Ctx& c, Id id, Rect r, std::string_view label, bool on);
 // Row with an action on the right, e.g. "Import from disc ›". Returns true when chosen.
 bool actionRow(Ctx& c, Id id, Rect r, std::string_view label, std::string_view action);
+// Row with two actions, each with a focus of its own. Returns the one chosen, or -1.
+int actionRow2(Ctx& c, const Id (&ids)[2], Rect r, std::string_view label, const char* const (&actions)[2]);
 // A read-only row (dashed border) with a value, e.g. the locked refresh rate.
 void lockedRow(Ctx& c, Rect r, std::string_view label, std::string_view value);
 

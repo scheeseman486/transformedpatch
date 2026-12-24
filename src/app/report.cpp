@@ -118,7 +118,9 @@ std::string diagnosticsReport(const Profile& profile) {
 
     const PatchSettings& pt = profile.patch;
     // Online is blocked by the patch, and by the racers' grid plugin, which loads with the patch off too.
-    const bool racersOn = profile.patchInstalled && racers::racerStatus(paths.gameDir).enabled;
+    const bool avatarMii = profile.patchInstalled && racers::racerStatus(paths.gameDir, racers::Who::AvatarMii).enabled;
+    const bool miku = profile.patchInstalled && racers::racerStatus(paths.gameDir, racers::Who::Miku).enabled;
+    const bool racersOn = avatarMii || miku;
     if (profile.patchInstalled)
         t.line("Runtime patch: %s; frame rate %d, scale %g, HDR %s, AF %d, shadows %d to %d, 2-player split %s, racers %s, Online %s",
                pt.enabled ? "on" : "off", pt.frameRate, static_cast<double>(pt.renderScale), pt.hdr ? "on" : "off", pt.anisotropic, pt.shadowMapSize,
@@ -126,6 +128,8 @@ std::string diagnosticsReport(const Profile& profile) {
                pt.enabled ? pt.online ? "patched players only" : "off" : racersOn ? "off" : "on");
     else
         t.line("Runtime patch: not installed");
+    if (racersOn)
+        t.line("Added racers: %s%s%s", avatarMii ? "Avatar and Mii" : "", avatarMii && miku ? ", " : "", miku ? "Hatsune Miku" : "");
     if (profile.patchInstalled && pt.enabled && pt.online) {
         const content_id::Result r = content_id::compute(paths.gameDir + L"\\");
         t.line("Online match code: %s (%s)", r.ok ? content_id::code(r).c_str() : "unreadable", r.parts.c_str());
