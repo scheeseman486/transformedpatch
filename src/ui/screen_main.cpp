@@ -18,7 +18,7 @@ std::string graphicsSummary(const GameSettings& s) {
 }
 
 const char* languageName(int language) {
-    static const char* const kNames[] = {"English", "Fran\xC3\xA7" "ais", "Italiano", "Deutsch", "Espa\xC3\xB1ol"};
+    static const char* const kNames[] = {"English", "Fran\xC3\xA7" "ais", "Deutsch", "Italiano", "Espa\xC3\xB1ol"};
     return kNames[std::clamp(language, 0, 4)];
 }
 

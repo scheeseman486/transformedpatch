@@ -14,7 +14,7 @@ class XMLDocument;
 namespace tl {
 
 // settings/language values.
-enum Language : int { English = 0, French = 1, Italian = 2, German = 3, Spanish = 4 };
+enum Language : int { English = 0, French = 1, German = 2, Italian = 3, Spanish = 4 };
 
 // setup/graphiclevel. Low, Normal and High set every detail; Custom means one was changed by hand.
 enum class Preset : int { Low = 0, Normal = 1, High = 2, Custom = 3 };
