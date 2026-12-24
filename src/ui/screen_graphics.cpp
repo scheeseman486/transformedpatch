@@ -135,6 +135,11 @@ void drawGraphics(Ctx& c) {
     } toggles[] = {{"Ambient occlusion", &s.ambientOcclusion}, {"Anti-aliasing", &s.antialias},
                    {"Motion blur", &s.motionBlur}, {"Screen splash", &s.screenSplash}};
     for (const Toggle& t : toggles) {
+        if (t.value == &s.motionBlur && prof.patchActive() && prof.patch.hdr) {
+            lockedRow(c, {x, y, w, 60}, t.label, "Off with HDR");
+            y += 70;
+            continue;
+        }
         *t.value = switchRow(c, makeId(t.label), {x, y, w, 60}, t.label, *t.value);
         y += 70;
     }

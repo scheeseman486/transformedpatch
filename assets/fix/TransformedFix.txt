@@ -3,7 +3,7 @@ Transformed Fix for Sonic & All-Stars Racing Transformed (Steam)
 Install
   Copy everything here into the folder with ASN_App_PcDx9_Final.exe.
   Settings are in TransformedFix.ini, or on the Patch page of Transformed Launcher.
-  On Linux, Proton needs no launch options.
+  On Linux, Proton needs no launch options, except for HDR.
 
 Remove
   Delete d3d9.dll, the dxvk folder and every file whose name starts with TransformedFix.
@@ -16,6 +16,12 @@ Files
 
 Frame rate
   Physics and car handling keep their normal speed above 60.
+
+HDR
+  Off by default. Turn it on and set the brightness in the game, under Options or the pause menu's Options,
+  in Display Options. Needs an HDR display.
+  Linux needs GE-Proton 11-1 or newer and these launch options:
+  PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 %command%
 
 Online
   Off by default while the fix is on: playing on VAC servers with a changed game risks a VAC ban.

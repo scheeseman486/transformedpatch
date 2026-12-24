@@ -9,8 +9,14 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#include <algorithm>
 #include <initializer_list>
+#include <string>
 #include "block_online.h"
+#include "core/patch_settings.h"
+#include "frame.h"
+#include "hdr.h"
+#include "display_page.h"
 #include "online_play.h"
 #include "pad_icons.h"
 #include "pads.h"
@@ -24,7 +30,10 @@ struct Config {
     bool sideBySide;
     int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo, trackDecals, padIcons;
     float scale, detail;
-    int trace, shotEvery;
+    int trace, shotEvery, view, ownFrame;
+    bool hdr, hdrGameCurve;
+    int hdrPeak; // 0: what the screen says
+    hdr::Levels levels;
     bool online;
     int rateTest; // seconds between switching the online frame rate on and off, for tests
 } cfg;
@@ -76,6 +85,14 @@ void loadConfig() {
     cfg.rateTest = iniInt(L"Debug", L"OnlineRateTest", 0);
     cfg.trace = iniInt(L"Debug", L"Trace", 0);
     cfg.shotEvery = iniInt(L"Debug", L"ScreenshotEvery", 0);
+    cfg.view = clampi(iniInt(L"Debug", L"View", 0), 0, 1);
+    cfg.ownFrame = iniInt(L"Debug", L"OwnFrame", 0);
+    cfg.hdr = iniInt(L"HDR", L"Enabled", 0) == 1;
+    cfg.hdrPeak = iniInt(L"HDR", L"Peak", 0);
+    if (cfg.hdrPeak) cfg.levels.peak = cfg.hdrPeak = clampi(cfg.hdrPeak, 400, 4000);
+    cfg.levels.scene = clampi(iniInt(L"HDR", L"Scene", 203), 80, 400);
+    cfg.levels.menus = clampi(iniInt(L"HDR", L"Interface", 203), 80, 400);
+    cfg.hdrGameCurve = iniInt(L"Debug", L"HDRGameCurve", 0) == 1;
 }
 
 // ---------------------------------------------------------------- memory patching
@@ -518,70 +535,23 @@ void __stdcall fillDeviceParams(void*, DWORD* p, void*) {
     p[0x40 / 4] = s[0xdc / 4];
 }
 
-IDirect3DTexture9* g_big;
-IDirect3DSurface9* g_bigSurface;
-IDirect3DPixelShader9* g_box;
-IDirect3DStateBlock9* g_saved;
+using frame::drop;
 
-template <class T> void drop(T*& p) { if (p) p->Release(); p = nullptr; }
+bool g_hdr; // HDR10 is on: the screen takes it and the swap chain is made for it
+hdr::Screen g_screen;
 
-void releaseScaler() {
-    drop(g_bigSurface);
-    drop(g_big);
-    drop(g_box);
-    drop(g_saved);
-}
-
-void createScaler(IDirect3DDevice9* dev, D3DFORMAT fmt) {
-    if (g_drawW == g_realW && g_drawH == g_realH) return;
-    if (fmt == D3DFMT_X8R8G8B8 || fmt == D3DFMT_UNKNOWN) fmt = D3DFMT_A8R8G8B8;
-    HRESULT a = dev->CreateTexture(g_drawW, g_drawH, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &g_big, nullptr);
-    if (SUCCEEDED(a)) g_big->GetSurfaceLevel(0, &g_bigSurface);
-    HRESULT b = dev->CreatePixelShader(kBoxShader, &g_box);
-    HRESULT c = dev->CreateStateBlock(D3DSBT_ALL, &g_saved);
-    logf("scaler: target %08lx shader %08lx state %08lx", a, b, c);
-}
-
-void resolveScaled(IDirect3DDevice9* dev, IDirect3DSurface9* back) {
-    IDirect3DSurface9 *rt[4] = {}, *ds = nullptr;
-    for (int i = 0; i < 4; i++) dev->GetRenderTarget(i, &rt[i]);
-    dev->GetDepthStencilSurface(&ds);
-    g_saved->Capture();
-
-    dev->BeginScene();
-    dev->SetRenderTarget(0, back);
-    for (int i = 1; i < 4; i++) dev->SetRenderTarget(i, nullptr);
-    dev->SetDepthStencilSurface(nullptr);
-    const struct { D3DRENDERSTATETYPE s; DWORD v; } rs[] = {
-        {D3DRS_ZENABLE, 0}, {D3DRS_ALPHABLENDENABLE, 0}, {D3DRS_ALPHATESTENABLE, 0}, {D3DRS_STENCILENABLE, 0},
-        {D3DRS_SCISSORTESTENABLE, 0}, {D3DRS_CULLMODE, D3DCULL_NONE}, {D3DRS_COLORWRITEENABLE, 15},
-        {D3DRS_SRGBWRITEENABLE, 0}, {D3DRS_FILLMODE, D3DFILL_SOLID}, {D3DRS_CLIPPLANEENABLE, 0}};
-    for (auto& r : rs) dev->SetRenderState(r.s, r.v);
-    dev->SetTexture(0, g_big);
-    dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-    dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-    dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-    dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-    dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-    dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, 0);
-    dev->SetVertexShader(nullptr);
-    dev->SetPixelShader(g_box);
-    float w = g_realW, h = g_realH, W = g_drawW, H = g_drawH;
-    float c[8] = {W, H, 1 / W, 1 / H, W / w, H / h, 0, 0};
-    dev->SetPixelShaderConstantF(0, c, 2);
-    struct V { float x, y, z, rhw, u, v; } q[4] = {
-        {-.5f, -.5f, 0, 1, 0, 0}, {w - .5f, -.5f, 0, 1, 1, 0}, {-.5f, h - .5f, 0, 1, 0, 1}, {w - .5f, h - .5f, 0, 1, 1, 1}};
-    dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
-    dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
-    dev->EndScene();
-
-    for (int i = 0; i < 4; i++) {
-        if (i == 0 ? rt[0] != nullptr : true) dev->SetRenderTarget(i, rt[i]);
-        drop(rt[i]);
+// OwnFrame, for tests: 1 = draw through our own pictures though nothing needs them, 2 = switch that every second.
+frame::Wants frameWants() {
+    frame::Wants w;
+    w.own = cfg.ownFrame == 2 ? GetTickCount() / 1000 % 2 : cfg.ownFrame;
+    w.view = frame::View(cfg.view);
+    if (g_hdr) {
+        w.own = true;
+        w.format = D3DFMT_A16B16G16R16F;
+        w.hdr = &cfg.levels;
+        w.gameCurve = cfg.hdrGameCurve;
     }
-    dev->SetDepthStencilSurface(ds);
-    drop(ds);
-    g_saved->Apply();
+    return w;
 }
 
 // ---------------------------------------------------------------- screen shape
@@ -824,10 +794,6 @@ void patchSplitScreen() {
     logf("split-screen: side by side");
 }
 
-IDirect3DVertexShader9* g_uiShaders[8]; // the game creates each of the two several times
-int g_uiShaderCount;
-bool g_uiShader;
-
 struct Fit {
     float a, b, c, d; // x -> a x + b, y -> c y + d
     bool wideX, wideY;
@@ -967,70 +933,27 @@ bool drawInterface(IDirect3DDevice9* dev, INT base, UINT lo, UINT n, UINT start,
 
 // ---------------------------------------------------------------- shaders
 
-HRESULT(STDMETHODCALLTYPE* o_CreateVertexShader)(IDirect3DDevice9*, const DWORD*, IDirect3DVertexShader9**);
-HRESULT(STDMETHODCALLTYPE* o_SetVertexShader)(IDirect3DDevice9*, IDirect3DVertexShader9*);
-HRESULT(STDMETHODCALLTYPE* o_CreatePixelShader)(IDirect3DDevice9*, const DWORD*, IDirect3DPixelShader9**);
-HRESULT(STDMETHODCALLTYPE* o_SetPixelShader)(IDirect3DDevice9*, IDirect3DPixelShader9*);
 HRESULT(STDMETHODCALLTYPE* o_DrawIndexed)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT);
-HRESULT(STDMETHODCALLTYPE* o_DrawIndexedUP)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT);
 
-template <class S> DWORD shaderHash(S* s) {
-    static BYTE code[65536];
-    UINT n = 0;
-    DWORD h = 2166136261u;
-    if (FAILED(s->GetFunction(nullptr, &n)) || n > sizeof code || FAILED(s->GetFunction(code, &n))) return 0;
-    for (UINT i = 0; i < n; i++) h = (h ^ code[i]) * 16777619u;
-    return h;
-}
-
-IDirect3DPixelShader9 *g_aoDepth, *g_ao, *g_aoBlur, *g_currentPs; // the first two are only compared, not owned
+IDirect3DPixelShader9* g_aoBlur;
 IDirect3DTexture9* g_aoCopy;
 IDirect3DSurface9* g_aoCopySurface;
 
-HRESULT STDMETHODCALLTYPE CreateVertexShader(IDirect3DDevice9* dev, const DWORD* code, IDirect3DVertexShader9** out) {
-    HRESULT hr = o_CreateVertexShader(dev, code, out);
-    if (FAILED(hr) || !out) return hr;
-    DWORD h = shaderHash(*out);
-    if ((h == 0xf0dc11bd || h == 0x169508a1) && g_uiShaderCount < 8) g_uiShaders[g_uiShaderCount++] = *out;
-    return hr;
-}
-
-HRESULT STDMETHODCALLTYPE SetVertexShader(IDirect3DDevice9* dev, IDirect3DVertexShader9* s) {
-    g_uiShader = false;
-    for (int i = 0; i < g_uiShaderCount; i++) g_uiShader |= s == g_uiShaders[i];
-    return o_SetVertexShader(dev, s);
-}
-
-HRESULT STDMETHODCALLTYPE CreatePixelShader(IDirect3DDevice9* dev, const DWORD* code, IDirect3DPixelShader9** out) {
-    HRESULT hr = o_CreatePixelShader(dev, code, out);
-    if (FAILED(hr) || !out) return hr;
-    DWORD h = shaderHash(*out);
-    const DWORD* mine = nullptr;
-    if (h == 0x01e24cdd) g_aoDepth = *out;
-    if (h == 0x3288e0a6) { g_ao = *out; logf("occlusion shader"); }
-    if (cfg.smoothShadows) {
-        if (h == 0x8c22fe5a || h == 0x7bcabc8e) mine = kShadowPlain;
-        if (h == 0x5182797b || h == 0xc47245cc) mine = kShadowBlend;
-        if (h == 0xc4cad91c) mine = kShadowLast;
-    }
-    if (mine) {
-        IDirect3DPixelShader9* s = nullptr;
-        HRESULT made = o_CreatePixelShader(dev, mine, &s);
-        logf("shadow filter %08lx: %08lx", h, made);
-        if (SUCCEEDED(made)) { (*out)->Release(); *out = s; }
-    }
-    return hr;
-}
-
-HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DDevice9* dev, IDirect3DPixelShader9* s) {
-    g_currentPs = s;
-    return o_SetPixelShader(dev, s);
+void replaceShaders() {
+    if (!cfg.smoothShadows) return;
+    for (DWORD h : {0x8c22fe5au, 0x7bcabc8eu}) frame::replace(h, kShadowPlain);
+    for (DWORD h : {0x5182797bu, 0xc47245ccu}) frame::replace(h, kShadowBlend);
+    frame::replace(0xc4cad91c, kShadowLast);
 }
 
 HRESULT STDMETHODCALLTYPE DrawIndexed(IDirect3DDevice9* dev, D3DPRIMITIVETYPE t, INT base, UINT lo, UINT n, UINT start, UINT prims) {
     HRESULT hr;
-    if (g_uiShader && (g_fitX * g_fitY != 1 || cfg.sideBySide) && t == D3DPT_TRIANGLELIST && drawInterface(dev, base, lo, n, start, prims, hr)) return hr;
-    return o_DrawIndexed(dev, t, base, lo, n, start, prims);
+    if (frame::vertexKind() == frame::Kind::Interface && (g_fitX * g_fitY != 1 || cfg.sideBySide) && t == D3DPT_TRIANGLELIST && drawInterface(dev, base, lo, n, start, prims, hr)) return hr;
+    if (!frame::swaps()) return o_DrawIndexed(dev, t, base, lo, n, start, prims);
+    frame::beforeDraw(dev); // lens water, the screen portal
+    hr = o_DrawIndexed(dev, t, base, lo, n, start, prims);
+    frame::afterDraw(dev);
+    return hr;
 }
 
 void blurOcclusion(IDirect3DDevice9* dev, UINT lo, UINT n, UINT prims, const void* idx, D3DFORMAT f, const void* v, UINT stride) {
@@ -1044,7 +967,7 @@ void blurOcclusion(IDirect3DDevice9* dev, UINT lo, UINT n, UINT prims, const voi
         drop(g_aoCopy);
         HRESULT a = dev->CreateTexture(d.Width, d.Height, 1, D3DUSAGE_RENDERTARGET, d.Format, D3DPOOL_DEFAULT, &g_aoCopy, nullptr);
         if (SUCCEEDED(a)) g_aoCopy->GetSurfaceLevel(0, &g_aoCopySurface);
-        HRESULT b = g_aoBlur ? S_OK : o_CreatePixelShader(dev, kAoBlur, &g_aoBlur);
+        HRESULT b = g_aoBlur ? S_OK : frame::raw.CreatePixelShader(dev, kAoBlur, &g_aoBlur);
         logf("occlusion blur %ux%u: %08lx %08lx", d.Width, d.Height, a, b);
     }
     if (g_aoCopySurface && g_aoBlur && SUCCEEDED(dev->StretchRect(target, nullptr, g_aoCopySurface, nullptr, D3DTEXF_NONE))) {
@@ -1054,9 +977,9 @@ void blurOcclusion(IDirect3DDevice9* dev, UINT lo, UINT n, UINT prims, const voi
         dev->GetPixelShaderConstantF(221, old, 1);
         dev->SetTexture(0, g_aoCopy);
         dev->SetPixelShaderConstantF(221, px, 1);
-        o_SetPixelShader(dev, g_aoBlur);
-        o_DrawIndexedUP(dev, D3DPT_TRIANGLELIST, lo, n, prims, idx, f, v, stride);
-        o_SetPixelShader(dev, g_currentPs);
+        frame::raw.SetPixelShader(dev, g_aoBlur);
+        frame::raw.DrawIndexedUP(dev, D3DPT_TRIANGLELIST, lo, n, prims, idx, f, v, stride);
+        frame::rebindPixelShader(dev);
         dev->SetPixelShaderConstantF(221, old, 1);
         dev->SetTexture(0, was);
         drop(was);
@@ -1066,9 +989,16 @@ void blurOcclusion(IDirect3DDevice9* dev, UINT lo, UINT n, UINT prims, const voi
 
 HRESULT STDMETHODCALLTYPE DrawIndexedUP(IDirect3DDevice9* dev, D3DPRIMITIVETYPE t, UINT lo, UINT n, UINT prims, const void* idx,
                                         D3DFORMAT f, const void* v, UINT stride) {
-    bool ao = g_currentPs && g_currentPs == g_ao;
-    if (!cfg.smoothAo || !g_currentPs || !(ao || g_currentPs == g_aoDepth) || t != D3DPT_TRIANGLELIST || lo || n != 4 || stride < 16 || stride > 64)
-        return o_DrawIndexedUP(dev, t, lo, n, prims, idx, f, v, stride);
+    if (frame::swaps()) {
+        frame::beforeDraw(dev);
+        const HRESULT hr = frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, v, stride);
+        frame::afterDraw(dev);
+        return hr;
+    }
+    const auto kind = frame::pixelKind();
+    const bool ao = kind == frame::Kind::Occlusion;
+    if (!cfg.smoothAo || !(ao || kind == frame::Kind::OcclusionDepth) || t != D3DPT_TRIANGLELIST || lo || n != 4 || stride < 16 || stride > 64)
+        return frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, v, stride);
     // A half-size pixel's centre is exactly on the edge between full-size depth texels, so which one it reads is up to
     // the GPU's rounding. Move to the middle of one.
     BYTE q[256];
@@ -1078,7 +1008,7 @@ HRESULT STDMETHODCALLTYPE DrawIndexedUP(IDirect3DDevice9* dev, D3DPRIMITIVETYPE 
         p[2] += 0.5f / g_drawW;
         p[3] += 0.5f / g_drawH;
     }
-    HRESULT hr = o_DrawIndexedUP(dev, t, lo, n, prims, idx, f, q, stride);
+    HRESULT hr = frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, q, stride);
     if (ao && SUCCEEDED(hr)) blurOcclusion(dev, lo, n, prims, idx, f, v, stride);
     return hr;
 }
@@ -1152,14 +1082,10 @@ void releaseEffects() {
     drop(g_aoCopy);
 }
 
-void hookShaders(IDirect3DDevice9* dev) {
+void hookDraws(IDirect3DDevice9* dev) {
     auto set = [&](auto& orig, int i, auto fn) { if (auto was = hookVtable(dev, i, fn)) orig = was; };
     set(o_DrawIndexed, 82, DrawIndexed);
-    set(o_DrawIndexedUP, 84, DrawIndexedUP);
-    set(o_CreateVertexShader, 91, CreateVertexShader);
-    set(o_SetVertexShader, 92, SetVertexShader);
-    set(o_CreatePixelShader, 106, CreatePixelShader);
-    set(o_SetPixelShader, 107, SetPixelShader);
+    hookVtable(dev, 84, DrawIndexedUP); // the original is in frame::raw
 }
 
 // ---------------------------------------------------------------- Direct3D hooks
@@ -1167,8 +1093,6 @@ void hookShaders(IDirect3DDevice9* dev) {
 HRESULT(STDMETHODCALLTYPE* o_CreateDevice)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**);
 HRESULT(STDMETHODCALLTYPE* o_Reset)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 HRESULT(STDMETHODCALLTYPE* o_Present)(IDirect3DDevice9*, const RECT*, const RECT*, HWND, const RGNDATA*);
-HRESULT(STDMETHODCALLTYPE* o_GetBackBuffer)(IDirect3DDevice9*, UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9**);
-HRESULT(STDMETHODCALLTYPE* o_SetSamplerState)(IDirect3DDevice9*, DWORD, D3DSAMPLERSTATETYPE, DWORD);
 HRESULT(STDMETHODCALLTYPE* o_CreateTexture)(IDirect3DDevice9*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture9**, HANDLE*);
 IDirect3D9* g_d3d;
 UINT g_adapter;
@@ -1200,6 +1124,7 @@ void beforeSwapChain(D3DPRESENT_PARAMETERS* p) {
     }
     p->BackBufferWidth = g_realW;
     p->BackBufferHeight = g_realH;
+    if (g_hdr) p->BackBufferFormat = D3DFMT_A2R10G10B10;
     UINT hz = p->FullScreen_RefreshRateInHz;
     if (!p->Windowed) p->FullScreen_RefreshRateInHz = hz = pickRefresh(g_realW, g_realH, hz);
     else {
@@ -1220,48 +1145,134 @@ HRESULT STDMETHODCALLTYPE SetSamplerState(IDirect3DDevice9* dev, DWORD i, D3DSAM
     if (i < 16 && (t == D3DSAMP_MINFILTER || t == D3DSAMP_MIPFILTER)) {
         Sampler& s = g_samplers[i];
         (t == D3DSAMP_MINFILTER ? s.min : s.mip) = v;
-        if (t == D3DSAMP_MIPFILTER) o_SetSamplerState(dev, i, t, v);
+        if (t == D3DSAMP_MIPFILTER) frame::raw.SetSamplerState(dev, i, t, v);
         bool af = s.mip != D3DTEXF_NONE && s.min >= D3DTEXF_LINEAR;
-        return o_SetSamplerState(dev, i, D3DSAMP_MINFILTER, af ? DWORD(D3DTEXF_ANISOTROPIC) : s.min);
+        return frame::raw.SetSamplerState(dev, i, D3DSAMP_MINFILTER, af ? DWORD(D3DTEXF_ANISOTROPIC) : s.min);
     }
-    return o_SetSamplerState(dev, i, t, v);
+    return frame::raw.SetSamplerState(dev, i, t, v);
 }
 
 void setupDevice(IDirect3DDevice9* dev, D3DFORMAT fmt) {
-    createScaler(dev, fmt);
+    frame::create(dev, fmt, g_drawW, g_drawH, g_realW, g_realH, frameWants());
     updateFit();
     float map[4] = {float(g_shadowSize), 1.f / g_shadowSize};
     dev->SetPixelShaderConstantF(220, map, 1);
     for (auto& s : g_samplers) s = Sampler();
     if (cfg.aniso > 1)
-        for (DWORD i = 0; i < 16; i++) o_SetSamplerState(dev, i, D3DSAMP_MAXANISOTROPY, cfg.aniso);
+        for (DWORD i = 0; i < 16; i++) frame::raw.SetSamplerState(dev, i, D3DSAMP_MAXANISOTROPY, cfg.aniso);
+}
+
+void askScreen(IDirect3DDevice9* dev) {
+    g_screen = hdr::ask(dev);
+    if (!cfg.hdrPeak) cfg.levels.peak = g_screen.peak ? std::clamp(g_screen.peak, 400.f, 4000.f) : 1000;
+}
+
+// Whether the screen takes HDR10 can only be asked of a finished device, so a new one is made over with a 10-bit back
+// buffer before the game has anything on it. `p` is what it was made with.
+void startHdr(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
+    askScreen(dev);
+    if (!cfg.hdr) return;
+    if (!g_screen.takes) {
+        logf("HDR: not offered here (it needs DXVK, and on Linux a Proton with Wayland and HDR on)");
+        return;
+    }
+    const D3DPRESENT_PARAMETERS was = *p;
+    p->BackBufferFormat = D3DFMT_A2R10G10B10;
+    const HRESULT hr = dev->Reset(p);
+    g_hdr = SUCCEEDED(hr) && hdr::start(dev, cfg.levels);
+    logf("HDR: %s (%08lx), peak %.0f nits%s, scene %.0f, interface %.0f", g_hdr ? "on" : "failed", hr, cfg.levels.peak,
+         cfg.hdrPeak ? "" : g_screen.peak ? " (from the screen)" : " (the screen doesn't say)", cfg.levels.scene, cfg.levels.menus);
+    if (g_hdr) return;
+    *p = was;
+    logf("reset %08lx", dev->Reset(p));
 }
 
 HRESULT STDMETHODCALLTYPE Reset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
     D3DPRESENT_PARAMETERS mine = *p;
+    const bool was = g_hdr;
+    g_hdr = cfg.hdr && g_screen.takes; // the game's Display Options may have changed it
     beforeSwapChain(&mine);
-    releaseScaler();
+    frame::release();
     releaseEffects();
     HRESULT hr = o_Reset(dev, &mine);
-    logf("reset %08lx", hr);
+    logf("reset %08lx%s", hr, g_hdr == was ? "" : g_hdr ? ", HDR on" : ", HDR off");
+    if (SUCCEEDED(hr) && g_hdr && !hdr::start(dev, cfg.levels)) {
+        logf("HDR: refused");
+        g_hdr = cfg.hdr = false;
+        mine.BackBufferFormat = p->BackBufferFormat;
+        hr = o_Reset(dev, &mine);
+    }
+    if (SUCCEEDED(hr) && was && !g_hdr) hdr::stop(dev);
     if (SUCCEEDED(hr)) setupDevice(dev, mine.BackBufferFormat);
     return hr;
 }
 
-HRESULT STDMETHODCALLTYPE GetBackBuffer(IDirect3DDevice9* dev, UINT c, UINT i, D3DBACKBUFFER_TYPE t, IDirect3DSurface9** out) {
-    if (!g_bigSurface || c || i) return o_GetBackBuffer(dev, c, i, t, out);
-    g_bigSurface->AddRef();
-    *out = g_bigSurface;
-    return D3D_OK;
-}
-
 void debugFrame(IDirect3DDevice9* dev, IDirect3DSurface9* back);
+
+// ---- The game's Display Options (display_page.h)
+
+IDirect3DDevice9* g_shown; // the game's device, as of the last Present
+
+bool hdrOffered() { return g_screen.takes; }
+display_page::Settings displayNow() {
+    if (g_shown) askScreen(g_shown); // it may have been switched to HDR, or the window moved to another screen
+    return {cfg.hdr && g_screen.takes, cfg.view == 1, cfg.levels};
+}
+void displayApply(const display_page::Settings& s) {
+    const float peak = cfg.levels.peak;
+    cfg.levels = s.levels;
+    cfg.view = s.view;
+    if (g_hdr && s.levels.peak != peak && g_shown) hdr::start(g_shown, cfg.levels);
+    if (s.hdr == g_hdr) {
+        if (g_screen.takes) cfg.hdr = s.hdr;
+        return;
+    }
+    cfg.hdr = s.hdr;
+    // As when its window is resized: after this frame the game makes its device over, at the size it has now (0x4434b0).
+    const auto size = reinterpret_cast<const DWORD*>(0xe9901c);
+    reinterpret_cast<DWORD*>(0xe99014)[0] = size[0];
+    reinterpret_cast<DWORD*>(0xe99014)[1] = size[1];
+    *reinterpret_cast<DWORD*>(0xe9a8fc) = 1;
+}
+// Into the ini, whose comments and other lines stay.
+void displayKeep(const display_page::Settings& s, const display_page::Settings& was) {
+    std::string text;
+    FILE* f = _wfopen(g_ini, L"rb");
+    if (f) {
+        char b[4096];
+        for (size_t n; (n = fread(b, 1, sizeof b, f)) > 0;) text.append(b, n);
+        const bool bad = ferror(f);
+        fclose(f);
+        if (bad) return logf("settings: can't read the ini");
+    } else if (GetFileAttributesW(g_ini) != INVALID_FILE_ATTRIBUTES) return logf("settings: can't open the ini");
+    const std::string old = text;
+    const auto put = [&](const char* key, int now, int before) {
+        if (now != before) text = tl::setIniValue(text, "HDR", key, std::to_string(now));
+    };
+    if (g_screen.takes) put("Enabled", s.hdr, was.hdr);
+    if (s.levels.peak != was.levels.peak) cfg.hdrPeak = int(s.levels.peak);
+    put("Peak", int(s.levels.peak), int(was.levels.peak));
+    put("Scene", int(s.levels.scene), int(was.levels.scene));
+    put("Interface", int(s.levels.menus), int(was.levels.menus));
+    if (text == old) return;
+    // Beside it first, so that a full disk can't leave half a file.
+    const std::wstring fresh = std::wstring(g_ini) + L".new";
+    f = _wfopen(fresh.c_str(), L"wb");
+    bool ok = f && fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (f) ok &= fclose(f) == 0;
+    ok = ok && MoveFileExW(fresh.c_str(), g_ini, MOVEFILE_REPLACE_EXISTING);
+    if (!ok && f) DeleteFileW(fresh.c_str());
+    logf("settings: %s", ok ? "saved" : "couldn't be saved");
+}
 
 HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RECT* b, HWND w, const RGNDATA* d) {
     IDirect3DSurface9* back = nullptr;
-    if (g_bigSurface || g_movie.right || cfg.trace || cfg.shotEvery) o_GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
-    if (g_movie.right && back) blackBars(dev, g_bigSurface ? g_bigSurface : back);
-    if (g_bigSurface && back && g_box && g_saved) resolveScaled(dev, back);
+    if (frame::backBuffer() || g_movie.right || cfg.trace || cfg.shotEvery) frame::raw.GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
+    if (g_movie.right && back) blackBars(dev, frame::backBuffer() ? frame::backBuffer() : back);
+    g_shown = dev;
+    const display_page::Place square = display_page::choosingPeak();
+    cfg.levels.test = !g_hdr || square == display_page::Place::No ? 0 : square == display_page::Place::Above ? 0.34f : 0.73f;
+    if (back) frame::lastPass(dev, back);
     if (back) debugFrame(dev, back);
     drop(back);
     if (!g_unpatched) {
@@ -1271,7 +1282,9 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     }
     useRealFrameTime();
     limitFrameRate();
-    return o_Present(dev, a, b, w, d);
+    const HRESULT hr = o_Present(dev, a, b, w, d);
+    frame::want(dev, frameWants()); // nothing to do unless something was changed
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE CreateTexture(IDirect3DDevice9* dev, UINT w, UINT h, UINT l, DWORD u, D3DFORMAT f, D3DPOOL p,
@@ -1283,9 +1296,8 @@ HRESULT STDMETHODCALLTYPE CreateTexture(IDirect3DDevice9* dev, UINT w, UINT h, U
     return hr;
 }
 
-HRESULT(STDMETHODCALLTYPE* o_SetTexture)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
 HRESULT STDMETHODCALLTYPE SetTexture(IDirect3DDevice9* dev, DWORD stage, IDirect3DBaseTexture9* t) {
-    return o_SetTexture(dev, stage, pad_icons::pick(dev, t));
+    return frame::raw.SetTexture(dev, stage, pad_icons::pick(dev, t));
 }
 
 HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, HWND w, DWORD fl, D3DPRESENT_PARAMETERS* p,
@@ -1299,15 +1311,15 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, H
     logf("device %08lx", hr);
     if (FAILED(hr)) return hr;
     IDirect3DDevice9* dev = *out;
+    startHdr(dev, &mine);
     auto set = [&](auto& orig, int i, auto fn) { if (auto was = hookVtable(dev, i, fn)) orig = was; };
-    if (!o_SetSamplerState) o_SetSamplerState = reinterpret_cast<decltype(o_SetSamplerState)>((*reinterpret_cast<void***>(dev))[69]);
-    hookShaders(dev);
+    frame::attach(dev, [](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); }, logf);
+    hookDraws(dev);
     set(o_Reset, 16, Reset);
     set(o_Present, 17, Present);
-    set(o_GetBackBuffer, 18, GetBackBuffer);
-    if (cfg.aniso > 1) set(o_SetSamplerState, 69, SetSamplerState);
+    if (cfg.aniso > 1) hookVtable(dev, 69, SetSamplerState);
     if (cfg.trace || cfg.padIcons) set(o_CreateTexture, 23, CreateTexture);
-    if (cfg.padIcons) set(o_SetTexture, 65, SetTexture);
+    if (cfg.padIcons) hookVtable(dev, 65, SetTexture);
     setupDevice(dev, mine.BackBufferFormat);
     return hr;
 }
@@ -1405,13 +1417,17 @@ void debugFrame(IDirect3DDevice9* dev, IDirect3DSurface9* back) {
         }
     }
     static const int shotFrom = iniInt(L"Debug", L"ScreenshotFrom", 0);
-    if (cfg.shotEvery && t * 1000 >= shotFrom && now.QuadPart - lastShot.QuadPart > cfg.shotEvery * g_freq.QuadPart / 1000) {
+    // ScreenshotEvery=-1: only when something sets this event.
+    static const HANDLE asked = cfg.shotEvery < 0 ? CreateEventW(nullptr, FALSE, FALSE, L"Local\\TransformedFixShot") : nullptr;
+    if (asked ? WaitForSingleObject(asked, 0) == WAIT_OBJECT_0
+              : cfg.shotEvery > 0 && t * 1000 >= shotFrom && now.QuadPart - lastShot.QuadPart > cfg.shotEvery * g_freq.QuadPart / 1000) {
         lastShot = now;
         using Save = HRESULT(WINAPI*)(LPCWSTR, DWORD, IDirect3DSurface9*, const PALETTEENTRY*, const RECT*);
         static auto save = reinterpret_cast<Save>(GetProcAddress(GetModuleHandleW(L"d3dx9_43.dll"), "D3DXSaveSurfaceToFileW"));
         wchar_t f[MAX_PATH + 32];
         swprintf(f, MAX_PATH + 32, L"%lsshot%04d.bmp", g_dir, shots++);
-        if (save) save(f, 0, back, nullptr, nullptr);
+        IDirect3DSurface9* plain = g_hdr ? frame::plainPicture(dev) : back;
+        if (save && plain) save(f, 0, plain, nullptr, nullptr);
     }
 }
 
@@ -1590,6 +1606,7 @@ void patchCode() {
         const BYTE now[] = {0xba, 0x3f, 0, 0, 0x40, 0x39, 0x50, 0x08, 0xeb, 0x03};
         if (poke(0x53bc3c, now, was, 10, "track decals")) logf("track decals: ok");
     }
+    if (!iniInt(L"Debug", L"OwnMenus", 0)) logf("display options: %s", display_page::install({hdrOffered, displayNow, displayApply, displayKeep}, poke) ? "ok" : "unexpected code, left out");
     if (!iniInt(L"Debug", L"OwnBrightness", 0)) patchBrightness();
     if (!iniInt(L"Debug", L"OwnLayers", 0)) {
         bool layers = hookCall(0x49dd0f, 0x493a90, reinterpret_cast<void*>(drawInterfaceList), "interface list") &&
@@ -1650,6 +1667,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         return TRUE;
     }
     loadConfig();
+    replaceShaders();
     QueryPerformanceFrequency(&g_freq);
     if (cfg.dpi) beDpiAware();
     o_GetFolder = reinterpret_cast<decltype(o_GetFolder)>(hookImport("SHGetFolderPathW", reinterpret_cast<void*>(hkGetFolder)));

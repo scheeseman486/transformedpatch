@@ -120,8 +120,8 @@ std::string diagnosticsReport(const Profile& profile) {
     // Online is blocked by the patch, and by the racers' grid plugin, which loads with the patch off too.
     const bool racersOn = profile.patchInstalled && racers::racerStatus(paths.gameDir).enabled;
     if (profile.patchInstalled)
-        t.line("Runtime patch: %s; frame rate %d, scale %g, AF %d, shadows %d to %d, 2-player split %s, racers %s, Online %s",
-               pt.enabled ? "on" : "off", pt.frameRate, static_cast<double>(pt.renderScale), pt.anisotropic, pt.shadowMapSize,
+        t.line("Runtime patch: %s; frame rate %d, scale %g, HDR %s, AF %d, shadows %d to %d, 2-player split %s, racers %s, Online %s",
+               pt.enabled ? "on" : "off", pt.frameRate, static_cast<double>(pt.renderScale), pt.hdr ? "on" : "off", pt.anisotropic, pt.shadowMapSize,
                pt.shadowDistance, pt.splitScreenLayout ? "side by side" : "top/bottom", racersOn ? "on" : "off",
                pt.enabled ? pt.online ? "patched players only" : "off" : racersOn ? "off" : "on");
     else

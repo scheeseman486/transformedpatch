@@ -290,7 +290,14 @@ void drawPatch(Ctx& c) {
     }
     y += 70;
     s.dpiAware = switchRow(c, makeId("dpi"), {x, y, colL, 60}, "Ignore Windows scaling", s.dpiAware);
-    y += 70 + 14;
+    y += 70;
+    s.hdr = switchRow(c, makeId("hdr"), {x, y, colL, 60}, "HDR", s.hdr);
+    y += 70;
+    if (s.hdr) {
+        c.p.text(Font::Medium, 15, x + 4, y - 2, col::Muted, "Set brightness in the game, under Display Options", 0, 20);
+        y += 28;
+    }
+    y += 14;
     racersSection(c, x, y, colL, true);
 
     y = top;

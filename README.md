@@ -13,6 +13,7 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 - **Seriously, shadows look so much better now** oh my god.
 - **Full LOD at all distances**
 - **Application native supersampling** FXAA remains but if you have the GPU horsepower, this cleans up aliasing substantially.
+- **HDR output** with real highlights from the game's own lighting, separate brightness for the scene and the interface, and settings you can change mid-race. Off by default.
 - **WiiU Mii and Xbox 360 Avatar racers added to the roster** requires a copy of the Xbox 360 version. Doesn't overwrite existing racers.
 - **A few other smaller fixes here and there** like explicit support for anisotropic filtering and full detail split-screen.
 
@@ -48,7 +49,7 @@ Steam's "Verify integrity of game files" will probably break things, but install
 
 ### The fix without the launcher
 
-Extract everything from the supplied zip file into the game folder. Settings are in `TransformedFix.ini`; `TransformedFix.txt` says how to remove it. On Linux, Proton needs no launch options.
+Extract everything from the supplied zip file into the game folder. Settings are in `TransformedFix.ini`; `TransformedFix.txt` says how to remove it. On Linux, Proton needs no launch options, except for HDR.
 
 ### The fix's files
 
@@ -59,6 +60,18 @@ Extract everything from the supplied zip file into the game folder. Settings are
 The launcher keeps the loader and patch in step with its own copy, and never touches `dxvk\`. **Remove** appears on the Patch page once the patch is switched off and deletes the fix's other files; **Install** puts them back.
 
 Online play is disabled while the patch is on, unless you switch on **Enable patched online play (no VAC)** on the Patch page (`Enabled=1` under `[Online]`). Then you only meet others who have the patch and the same added racers and tracks, on servers without VAC. Can't find each other? Compare the **match code** under the switch: it must be the same for everyone. It is new and little tested. The game runs at 60 fps online and goes back to your frame rate afterwards.
+
+## HDR
+
+Switch it on with **HDR** on the Patch page, or in the game under **Options › Display Options**, which is in the pause menu too. The brightness levels are set there: the screen's peak, the scene and the interface.
+
+You need an HDR screen with HDR switched on in the system. On Linux you also need GE-Proton 11-1 or newer, a Wayland desktop and these launch options:
+
+```
+PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 %command%
+```
+
+The game's motion blur is never drawn while HDR is on. HDR hasn't been tested on Windows yet.
 
 ## Avatar and Mii
 
