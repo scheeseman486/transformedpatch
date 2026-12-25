@@ -1,8 +1,13 @@
 #include <initguid.h> // IID_IDirect3DTexture9
 
 #include "frame.h"
+
+#include "contact.h"
 #include "hdr.h"
+#include "motion.h"
+#include "temporal.h"
 #include "shaders.h"
+#include "slots.h"
 
 #include <math.h>
 #include <algorithm>
@@ -12,6 +17,7 @@
 namespace frame {
 
 Raw raw;
+Bound bound;
 
 namespace {
 
@@ -26,16 +32,19 @@ struct Row {
     const bool* when;           // null: always
     IDirect3DPixelShader9* made;
     bool tried;
+    bool (*change)(const DWORD*, std::vector<uint32_t>&); // makes ours from the game's
 };
-Row g_rows[32] = {
+Row g_rows[48] = {
     {0xf0dc11bd, Kind::Interface}, {0x169508a1, Kind::Interface},
-    {0x01e24cdd, Kind::OcclusionDepth}, {0x3288e0a6, Kind::Occlusion},
+    {0x01e24cdd, Kind::OcclusionDepth}, {0x3288e0a6, Kind::Occlusion}, {0xa5d005a6, Kind::Combine},
+    {0x8c22fe5a, Kind::ShadowMask}, {0x7bcabc8e, Kind::ShadowMask}, {0x5182797b, Kind::ShadowMask}, {0xc47245cc, Kind::ShadowMask}, {0xc4cad91c, Kind::ShadowMask},
+    {0x71dbd975, Kind::Quarter},
     {0x989f22ac, Kind::Composite}, {0xa304bd82, Kind::Composite}, // the second with the game's motion blur
     {0xbde7ec92, Kind::Fxaa}, {0x364af9c2, Kind::Fxaa}, // the second takes its place when antialiasing is off
     {0x9317db1d, Kind::LensWater}, {0xa1974c57, Kind::LensWater}, // the second not seen in use
     {0x144ff81b, Kind::Portal},
 };
-int g_rowCount = 11;
+int g_rowCount = 17;
 
 Row* rowOf(DWORD hash) {
     for (int i = 0; i < g_rowCount; i++)
@@ -43,39 +52,11 @@ Row* rowOf(DWORD hash) {
     return nullptr;
 }
 
-// The game's shaders that have a row, by address. Written while loading, maybe on another thread, and read on every bind
-// without a lock: an entry's row is set before its address, and entries never move.
-constexpr UINT kSlots = 1024;
-struct Slot { void* volatile shader; Row* volatile row; } g_slots[kSlots];
+Slots<Row, 10> g_slots; // the game's shaders that have a row
 SRWLOCK g_lock = SRWLOCK_INIT;
 
-UINT slotOf(const void* shader) { return (reinterpret_cast<DWORD>(shader) >> 4) * 2654435761u >> 22; }
-
-Row* find(const void* shader) {
-    if (!shader) return nullptr;
-    for (UINT i = slotOf(shader), n = 0; n < kSlots; n++, i = (i + 1) % kSlots) {
-        const void* at = g_slots[i].shader;
-        if (at == shader) return g_slots[i].row;
-        if (!at) return nullptr;
-    }
-    return nullptr;
-}
-
-// A new shader can have the address of one the game has thrown away, so those without a row matter too.
 void keep(void* shader, Row* row) {
-    for (UINT i = slotOf(shader), n = 0; n < kSlots; n++, i = (i + 1) % kSlots) {
-        if (g_slots[i].shader == shader) {
-            g_slots[i].row = row;
-            return;
-        }
-        if (g_slots[i].shader) continue;
-        if (!row) return;
-        g_slots[i].row = row;
-        MemoryBarrier();
-        g_slots[i].shader = shader;
-        return;
-    }
-    if (row) g_log("shader table full: %08lx left as it is", row->hash);
+    if (!g_slots.keep(shader, row)) g_log("shader table full: %08lx left as it is", row->hash);
 }
 
 template <class S> DWORD hashOf(S* s) {
@@ -88,31 +69,41 @@ template <class S> DWORD hashOf(S* s) {
 }
 
 Wants g_wants;
-IDirect3DPixelShader9* g_ps; // the game's
 Row *g_psRow, *g_vsRow;
 bool g_curve; // HDR's own final composite
+bool g_noFxaa;
+bool g_smooth; // antialiased over time already
+IDirect3DPixelShader9* g_composite; // the game's without motion blur
 bool g_clamp; // HDR, and the interface is being drawn: its shaders count on an 8-bit screen to cut off what is too bright
 
-IDirect3DPixelShader9* bound() {
+// Selects the game's pixel shader, or ours in its place.
+HRESULT selectPixel(IDirect3DDevice9* dev) {
     const Row* r = g_psRow;
-    return r && r->made && (!r->when || *r->when) ? r->made : g_ps;
+    IDirect3DPixelShader9* s = r && r->made && (!r->when || *r->when) ? r->made : bound.pixel;
+    if (g_smooth && r && r->hash == 0xa304bd82 && s == bound.pixel && g_composite) s = g_composite;
+    bound.pixelTimes++;
+    return raw.SetPixelShader(dev, s);
 }
 
 HRESULT STDMETHODCALLTYPE CreateVertexShader(IDirect3DDevice9* dev, const DWORD* code, IDirect3DVertexShader9** out) {
     const HRESULT hr = raw.CreateVertexShader(dev, code, out);
     if (FAILED(hr) || !out) return hr;
     AcquireSRWLockExclusive(&g_lock);
-    keep(*out, rowOf(hashOf(*out)));
+    const DWORD hash = hashOf(*out);
+    keep(*out, rowOf(hash));
+    motion::created(*out, hash);
     ReleaseSRWLockExclusive(&g_lock);
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE SetVertexShader(IDirect3DDevice9* dev, IDirect3DVertexShader9* s) {
-    g_vsRow = find(s);
+    bound.vertex = s;
+    bound.vertexTimes++;
+    g_vsRow = g_slots.find(s);
     const bool clamp = g_wants.hdr && g_vsRow && g_vsRow->kind == Kind::Interface;
     if (clamp != g_clamp) {
         g_clamp = clamp;
-        if (g_psRow && g_psRow->when == &g_clamp) raw.SetPixelShader(dev, bound());
+        if (g_psRow && g_psRow->when == &g_clamp) selectPixel(dev);
     }
     return raw.SetVertexShader(dev, s);
 }
@@ -121,47 +112,43 @@ HRESULT STDMETHODCALLTYPE CreatePixelShader(IDirect3DDevice9* dev, const DWORD* 
     const HRESULT hr = raw.CreatePixelShader(dev, code, out);
     if (FAILED(hr) || !out) return hr;
     AcquireSRWLockExclusive(&g_lock);
-    Row* r = rowOf(hashOf(*out));
-    if (r && r->code && !r->tried) {
+    const DWORD hash = hashOf(*out);
+    Row* r = rowOf(hash);
+    if (r && (r->code || r->change) && !r->tried) {
         r->tried = true;
-        const HRESULT made = raw.CreatePixelShader(dev, r->code, &r->made);
+        const DWORD* ours = r->code;
+        std::vector<uint32_t> changed;
+        if (r->change) {
+            UINT n = 0;
+            (*out)->GetFunction(nullptr, &n);
+            changed.resize(n / 4);
+            ours = SUCCEEDED((*out)->GetFunction(changed.data(), &n)) && r->change(code, changed) ? reinterpret_cast<const DWORD*>(changed.data()) : nullptr;
+        }
+        const HRESULT made = ours ? raw.CreatePixelShader(dev, ours, &r->made) : E_FAIL;
         g_log("shader %08lx replaced: %08lx", r->hash, made);
         if (FAILED(made)) r->made = nullptr;
     }
+    if (hash == 0x989f22ac && !g_composite) (g_composite = *out)->AddRef();
     keep(*out, r);
+    motion::created(*out, hash);
     ReleaseSRWLockExclusive(&g_lock);
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE SetPixelShader(IDirect3DDevice9* dev, IDirect3DPixelShader9* s) {
-    g_ps = s;
-    g_psRow = find(s);
-    return raw.SetPixelShader(dev, bound());
+    bound.pixel = s;
+    g_psRow = g_slots.find(s);
+    return selectPixel(dev);
 }
 
 // ---------------------------------------------------------------- pictures
-
-struct Picture {
-    IDirect3DTexture9* texture;
-    IDirect3DSurface9* surface;
-    HRESULT make(IDirect3DDevice9* dev, UINT w, UINT h, D3DFORMAT f) {
-        const HRESULT hr = dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, &texture, nullptr);
-        if (FAILED(hr)) texture = nullptr;
-        else texture->GetSurfaceLevel(0, &surface);
-        return hr;
-    }
-    void free() {
-        drop(surface);
-        drop(texture);
-    }
-};
 
 UINT g_drawW, g_drawH, g_realW, g_realH;
 D3DFORMAT g_screenFormat;
 
 Picture g_back;
 Picture g_exposure; // 1 x 1
-IDirect3DPixelShader9 *g_box, *g_viewShader, *g_exposureShader;
+IDirect3DPixelShader9 *g_box, *g_viewShader, *g_exposureShader, *g_motionView;
 // HDR
 Picture g_before; // the back buffer after the finishing steps, before the interface; black where there were none
 bool g_beforeUsed;
@@ -203,9 +190,23 @@ Own* ownFor(IDirect3DDevice9* dev, const void* game, UINT w, UINT h) {
     return at;
 }
 
-// Draws over all of `to` with one of our shaders, then puts everything back.
-void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* shader, std::initializer_list<IDirect3DTexture9*> from,
-          const float (&c)[16], bool inScene, const RECT* part = nullptr) {
+} // namespace
+
+HRESULT Picture::make(IDirect3DDevice9* dev, UINT w, UINT h, D3DFORMAT f) {
+    const HRESULT hr = dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, &texture, nullptr);
+    if (FAILED(hr)) texture = nullptr;
+    else texture->GetSurfaceLevel(0, &surface);
+    return hr;
+}
+void Picture::free() {
+    drop(surface);
+    drop(texture);
+}
+
+void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* shader, std::initializer_list<IDirect3DBaseTexture9*> from,
+          const float (&c)[16], bool inScene, const RECT* part, DWORD smooth, const float (*more)[16], UINT blocks) {
+    if (!g_saved) return;
+    motion::putAway(dev); // or it would be put back as if it were the game's
     IDirect3DSurface9 *rt[4] = {}, *ds = nullptr;
     for (int i = 0; i < 4; i++) dev->GetRenderTarget(i, &rt[i]);
     dev->GetDepthStencilSurface(&ds);
@@ -224,21 +225,24 @@ void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* s
     for (auto& r : rs) dev->SetRenderState(r.s, r.v);
     const struct { D3DSAMPLERSTATETYPE s; DWORD v; } ss[] = {
         {D3DSAMP_MINFILTER, D3DTEXF_POINT}, {D3DSAMP_MAGFILTER, D3DTEXF_POINT}, {D3DSAMP_MIPFILTER, D3DTEXF_NONE},
-        {D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP}, {D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP}, {D3DSAMP_SRGBTEXTURE, 0}};
+        {D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP}, {D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP}, {D3DSAMP_ADDRESSW, D3DTADDRESS_CLAMP}, {D3DSAMP_SRGBTEXTURE, 0}};
     DWORD n = 0;
-    for (IDirect3DTexture9* t : from) {
+    for (IDirect3DBaseTexture9* t : from) {
         raw.SetTexture(dev, n, t);
         for (auto& s : ss) raw.SetSamplerState(dev, n, s.s, s.v);
+        if (smooth >> n & 1)
+            for (auto s : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER}) raw.SetSamplerState(dev, n, s, D3DTEXF_LINEAR);
         n++;
     }
     raw.SetVertexShader(dev, nullptr);
     raw.SetPixelShader(dev, shader);
     dev->SetPixelShaderConstantF(0, c, 4);
+    if (more) dev->SetPixelShaderConstantF(4, *more, 4 * blocks);
     const RECT r = part ? *part : RECT{0, 0, LONG(d.Width), LONG(d.Height)};
     const float x0 = r.left - .5f, y0 = r.top - .5f, x1 = r.right - .5f, y1 = r.bottom - .5f;
     const struct V { float x, y, z, rhw, u, v; } q[4] = {{x0, y0, 0, 1, 0, 0}, {x1, y0, 0, 1, 1, 0}, {x0, y1, 0, 1, 0, 1}, {x1, y1, 0, 1, 1, 1}};
     dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
-    dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
+    raw.DrawUP(dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
     if (!inScene) dev->EndScene();
 
     for (int i = 0; i < 4; i++) {
@@ -249,6 +253,8 @@ void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* s
     drop(ds);
     g_saved->Apply();
 }
+
+namespace {
 
 // ---------------------------------------------------------------- swapping ours in
 
@@ -322,16 +328,17 @@ HRESULT STDMETHODCALLTYPE GetBackBuffer(IDirect3DDevice9* dev, UINT chain, UINT 
     return D3D_OK;
 }
 
+bool brightnessView() { return g_wants.view == View::Luminance; }
+
 void buildHdr(IDirect3DDevice9* dev) {
-    const HRESULT a = g_before.make(dev, g_drawW, g_drawH, g_wants.format), b = raw.CreatePixelShader(dev, g_wants.view == View::None ? kHdrOut : kHdrView, &g_out);
+    const HRESULT a = g_before.surface ? S_OK : E_FAIL, b = raw.CreatePixelShader(dev, brightnessView() ? kHdrView : kHdrOut, &g_out);
     g_log("HDR: %08lx %08lx", a, b);
     if (!g_before.surface || !g_out) {
         release();
         return;
     }
-    dev->ColorFill(g_before.surface, nullptr, 0);
     g_curve = !g_wants.gameCurve;
-    if (g_wants.view == View::None) return;
+    if (!brightnessView()) return;
     HRESULT c = raw.CreatePixelShader(dev, kHdrMeasure, &g_measure), d = raw.CreatePixelShader(dev, kHdrMeasure2, &g_measure2);
     UINT w = g_drawW, h = g_drawH;
     while ((w > 1 || h > 1) && g_stepCount < 6 && SUCCEEDED(c)) {
@@ -357,10 +364,20 @@ void build(IDirect3DDevice9* dev) {
         release();
         return;
     }
-    if (view && !g_wants.hdr) {
-        const HRESULT d = raw.CreatePixelShader(dev, kView, &g_viewShader), e = raw.CreatePixelShader(dev, kExposure, &g_exposureShader),
+    if (g_wants.view == View::Motion) raw.CreatePixelShader(dev, kMotionView, &g_motionView);
+    const bool plain = brightnessView() && !g_wants.hdr;
+    if (plain || g_wants.temporal) {
+        const HRESULT d = plain ? raw.CreatePixelShader(dev, kView, &g_viewShader) : S_OK, e = raw.CreatePixelShader(dev, kExposure, &g_exposureShader),
                       x = g_exposure.make(dev, 1, 1, D3DFMT_R32F);
-        g_log("debug view: %08lx %08lx %08lx", d, e, x);
+        g_log("exposure: %08lx %08lx %08lx", d, e, x);
+        if (g_exposure.surface) dev->ColorFill(g_exposure.surface, nullptr, 0xffffffff);
+    }
+    g_smooth = g_wants.temporal;
+    g_noFxaa = g_smooth && !g_wants.fxaa;
+    if (g_wants.hdr || g_wants.bare) {
+        const HRESULT d = g_before.make(dev, g_drawW, g_drawH, f);
+        if (g_before.surface) dev->ColorFill(g_before.surface, nullptr, 0);
+        else g_log("no picture without the interface: %08lx", d);
     }
     if (g_wants.hdr) buildHdr(dev);
 }
@@ -369,20 +386,29 @@ void build(IDirect3DDevice9* dev) {
 
 // ---------------------------------------------------------------- shaders, for the rest of the fix
 
-void replace(DWORD hash, const DWORD* code, const bool* when) {
+Row* newRow(DWORD hash) {
     Row* r = rowOf(hash);
-    if (!r) {
-        if (g_rowCount == int(sizeof g_rows / sizeof *g_rows)) return;
-        r = &g_rows[g_rowCount++];
-        *r = {hash};
-    }
+    if (r) return r;
+    if (g_rowCount == int(sizeof g_rows / sizeof *g_rows)) return nullptr;
+    r = &g_rows[g_rowCount++];
+    *r = {hash};
+    return r;
+}
+
+void replace(DWORD hash, const DWORD* code, const bool* when) {
+    Row* const r = newRow(hash);
+    if (!r) return;
     r->code = code;
     r->when = when;
 }
 
+void change(DWORD hash, bool (*change)(const DWORD*, std::vector<uint32_t>&)) {
+    if (Row* const r = newRow(hash)) r->change = change;
+}
+
 Kind vertexKind() { return g_vsRow ? g_vsRow->kind : Kind::Other; }
 Kind pixelKind() { return g_psRow ? g_psRow->kind : Kind::Other; }
-void rebindPixelShader(IDirect3DDevice9* dev) { raw.SetPixelShader(dev, bound()); }
+void rebindPixelShader(IDirect3DDevice9* dev) { selectPixel(dev); }
 
 // ---------------------------------------------------------------- pictures, for the rest of the fix
 
@@ -407,8 +433,9 @@ void release() {
     drop(g_box);
     drop(g_viewShader);
     drop(g_exposureShader);
+    drop(g_motionView);
     drop(g_saved);
-    g_curve = g_beforeUsed = false;
+    g_curve = g_beforeUsed = g_smooth = g_noFxaa = false;
     g_before.free();
     g_plain.free();
     drop(g_out);
@@ -423,21 +450,25 @@ void release() {
 }
 
 void want(IDirect3DDevice9* dev, const Wants& w) {
-    if (w.own == g_wants.own && w.format == g_wants.format && w.view == g_wants.view && w.hdr == g_wants.hdr && w.gameCurve == g_wants.gameCurve) return;
+    if (w.own == g_wants.own && w.format == g_wants.format && w.view == g_wants.view && w.temporal == g_wants.temporal && w.hdr == g_wants.hdr && w.gameCurve == g_wants.gameCurve && w.bare == g_wants.bare && w.fxaa == g_wants.fxaa) return;
     release();
     g_wants = w;
     build(dev);
 }
 
+const Wants& wants() { return g_wants; }
+IDirect3DTexture9* exposure() { return g_exposure.texture; }
 IDirect3DSurface9* backBuffer() { return g_back.surface; }
 
 bool swaps() {
     const Kind k = pixelKind();
+    if (k == Kind::Quarter) return g_smooth;
     return k >= Kind::Composite && g_back.surface && (g_wants.own || (k == Kind::Composite && g_exposure.surface));
 }
 
 void beforeDraw(IDirect3DDevice9* dev) {
     const Kind k = pixelKind();
+    if (k == Kind::Quarter) return;
     if (k == Kind::Composite && g_exposure.surface && g_exposureShader) {
         IDirect3DBaseTexture9* bloom = nullptr;
         dev->GetTexture(1, &bloom);
@@ -455,11 +486,13 @@ void beforeDraw(IDirect3DDevice9* dev) {
         g_swapped.curve = true;
     }
     if (!g_wants.own) return;
+    if (k == Kind::Composite && g_wants.bare) contact::composite(dev, g_swapped.curve ? g_wants.hdr->scene : 0);
     if (k != Kind::Composite && !takeTexture(dev)) return;
     takeTarget(dev);
 }
 
 void afterDraw(IDirect3DDevice9* dev) {
+    if (dev && pixelKind() == Kind::Quarter) return temporal::glow(dev);
     if (g_swapped.target && dev) drawTo(dev, g_swapped.target);
     if (g_swapped.stage >= 0 && dev) raw.SetTexture(dev, g_swapped.stage, g_swapped.texture);
     if (g_swapped.curve && dev) dev->SetPixelShaderConstantF(kCurveAt, g_swapped.constants, 2);
@@ -520,22 +553,29 @@ void testPicture(IDirect3DDevice9* dev, IDirect3DSurface9* screen) {
     pass(dev, screen, g_test, {}, {0, 0, 0, 0, 0, 0, 0, g_wants.hdr->peak, 0, 2.f * half, 2.f * half}, false, &r);
 }
 
-void lastPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen) {
-    if (!g_back.surface) return;
+bool lastPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen, IDirect3DSurface9* bare) {
+    if (!g_back.surface) return false;
     const float w = float(g_realW), h = float(g_realH), W = float(g_drawW), H = float(g_drawH);
-    if (g_out) {
+    const bool scene = g_beforeUsed;
+    if (bare && scene) { // like the ordinary last pass below, so that both are the same wherever there is no interface
+        if (g_out) pass(dev, bare, g_out, {g_before.texture, g_before.texture}, {W, H, 1 / W, 1 / H, W / w, H / h, g_wants.hdr->menus, g_wants.hdr->peak, g_wants.hdr->scene, w, h}, false);
+        else pass(dev, bare, g_box, {g_before.texture}, {W, H, 1 / W, 1 / H, W / w, H / h}, false);
+    }
+    if (g_motionView && motion::picture()) pass(dev, screen, g_motionView, {motion::picture()}, {}, false);
+    else if (g_out) {
         hdrPass(dev, screen);
         if (g_wants.hdr->test) testPicture(dev, screen);
-        if (g_beforeUsed) dev->ColorFill(g_before.surface, nullptr, 0);
-        g_beforeUsed = false;
     } else if (g_viewShader && g_exposure.texture) pass(dev, screen, g_viewShader, {g_back.texture, g_exposure.texture}, {w, h}, false);
     else pass(dev, screen, g_box, {g_back.texture}, {W, H, 1 / W, 1 / H, W / w, H / h}, false);
+    if (scene) dev->ColorFill(g_before.surface, nullptr, 0);
+    g_beforeUsed = false;
     g_frame++;
     for (Own& o : g_own)
         if (o.game && g_frame - o.used > kKeep) {
             o.ours.free();
             o = {};
         }
+    return bare && scene;
 }
 
 IDirect3DSurface9* plainPicture(IDirect3DDevice9* dev) {
@@ -548,6 +588,7 @@ IDirect3DSurface9* plainPicture(IDirect3DDevice9* dev) {
 void attach(IDirect3DDevice9* dev, void (*patch)(void** at, void* to), Log log) {
     g_log = log;
     for (DWORD h : {0x989f22acu, 0xa304bd82u}) replace(h, kHdrCurve, &g_curve); // the second without its motion blur
+    replace(0xbde7ec92, kCopy, &g_noFxaa);
     replace(0x144ff81b, kHdrPortal, &g_curve);
     replace(0xc36a8e5f, kHdrPicture, &g_clamp);
     replace(0xbec7c8a8, kHdrFlat, &g_clamp);
@@ -557,6 +598,7 @@ void attach(IDirect3DDevice9* dev, void (*patch)(void** at, void* to), Log log) 
     own(raw.GetBackBuffer, 18);
     own(raw.SetTexture, 65);
     own(raw.SetSamplerState, 69);
+    own(raw.DrawUP, 83);
     own(raw.DrawIndexedUP, 84);
     own(raw.CreateVertexShader, 91);
     own(raw.SetVertexShader, 92);

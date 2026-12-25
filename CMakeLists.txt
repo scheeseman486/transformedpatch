@@ -76,10 +76,19 @@ set(fx "${CMAKE_SOURCE_DIR}/src/fix")
 add_library(fix_loader SHARED src/fix/loader.cpp src/fix/loader.def)
 set_target_properties(fix_loader PROPERTIES OUTPUT_NAME d3d9)
 # The launcher's own pad recognition goes into the fix too, so both see a pad the same way.
-add_library(fix SHARED src/fix/fix.cpp src/fix/frame.cpp src/fix/hdr.cpp src/fix/display_page.cpp src/fix/online_play.cpp src/fix/content_id.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
+add_library(fix SHARED src/fix/fix.cpp src/fix/frame.cpp src/fix/motion.cpp src/fix/motion_shaders.cpp src/fix/particles.cpp src/fix/water.cpp src/fix/temporal.cpp src/fix/contact.cpp src/fix/upscale.cpp src/fix/hdr.cpp src/fix/display_page.cpp src/fix/online_play.cpp src/fix/content_id.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
   src/core/pad_identity.cpp src/core/patch_settings.cpp src/platform/steam_pads.cpp src/support/nothrow.cpp
   "${CMAKE_BINARY_DIR}/generated/shaders.h")
 set_target_properties(fix PROPERTIES OUTPUT_NAME TransformedFix SUFFIX ".asi")
+# FSR and DLSS (docs/TEMPORAL.md). TL_UPSCALER_SDKS is a folder with include/vulkan, fsr/ (AMD's Kits/FidelityFX) and dlss/
+# (Nvidia's SDK). Without it the fix is built without them, and so is the helper that runs them.
+set(TL_UPSCALER_SDKS "" CACHE PATH "Vulkan headers, FSR and DLSS SDKs")
+if(TL_UPSCALER_SDKS)
+  target_sources(fix PRIVATE src/upscaler/vk.cpp)
+  target_compile_definitions(fix PRIVATE TP_UPSCALERS)
+  target_include_directories(fix SYSTEM PRIVATE "${TL_UPSCALER_SDKS}/include")
+  include(cmake/upscaler.cmake)
+endif()
 target_include_directories(fix PRIVATE src "${CMAKE_BINARY_DIR}/generated")
 target_compile_options(fix PRIVATE -mstackrealign)
 target_link_options(fix PRIVATE -Wl,--exclude-all-symbols)  # nothing calls in by name; ld would export everything
@@ -107,14 +116,17 @@ endif()
 add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/shaders.h"
   COMMAND ${tl_run} "$<TARGET_FILE:compile_shader>" generated/shaders.tmp
     kBoxShader "${fx}/box.hlsl" 0 kShadowPlain "${fx}/shadow.hlsl" 0 kShadowBlend "${fx}/shadow.hlsl" 1
-    kShadowLast "${fx}/shadow.hlsl" 2 kAoBlur "${fx}/aoblur.hlsl" 0
-    kView "${fx}/view.hlsl" 0 kExposure "${fx}/exposure.hlsl" 0
+    kShadowLast "${fx}/shadow.hlsl" 2 kShadowWater "${fx}/shadow.hlsl" 3 kAoBlur "${fx}/aoblur.hlsl" 0
+    kView "${fx}/view.hlsl" 0 kExposure "${fx}/exposure.hlsl" 0 kMotionView "${fx}/motion_view.hlsl" 0
+    kTemporal "${fx}/temporal.hlsl" 0 kTemporalLight "${fx}/temporal_light.hlsl" 0 kTemporalGlow "${fx}/temporal_light.hlsl" 1 kCopy "${fx}/copy.hlsl" 0 kWas "${fx}/was.hlsl" 0 kMovers "${fx}/was.hlsl" 1
+    kContact "${fx}/contact.hlsl" 0 kContactBlur "${fx}/contact.hlsl" 1 kContactWay "${fx}/contact.hlsl" 2 kContactOff "${fx}/contact.hlsl" 3 kContactOn "${fx}/contact.hlsl" 4 kContactBelow "${fx}/contact.hlsl" 10 kContactGround "${fx}/contact.hlsl" 11 kContactFound "${fx}/contact.hlsl" 9 kContactSun "${fx}/contact.hlsl" 5 kContactMoving "${fx}/contact.hlsl" 6 kContactMask "${fx}/contact.hlsl" 7 kContactLeft "${fx}/contact.hlsl" 8 kContactEarly "${fx}/contact.hlsl" 12
     kHdrCurve "${fx}/hdr_curve.hlsl" 0 kHdrPicture "${fx}/hdr_interface.hlsl" 0 kHdrFlat "${fx}/hdr_interface.hlsl" 1
     kHdrOut "${fx}/hdr_out.hlsl" 0 kHdrView "${fx}/hdr_out.hlsl" 1 kHdrMeasure "${fx}/hdr_out.hlsl" 2 kHdrMeasure2 "${fx}/hdr_out.hlsl" 3
     kHdrTest "${fx}/hdr_out.hlsl" 4 kHdrPortal "${fx}/hdr_portal.hlsl" 0
   COMMAND ${CMAKE_COMMAND} -E rename generated/shaders.tmp generated/shaders.h
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
-  DEPENDS compile_shader "${fx}/box.hlsl" "${fx}/shadow.hlsl" "${fx}/aoblur.hlsl" "${fx}/view.hlsl" "${fx}/exposure.hlsl"
+  DEPENDS compile_shader "${fx}/box.hlsl" "${fx}/shadow.hlsl" "${fx}/aoblur.hlsl" "${fx}/view.hlsl" "${fx}/exposure.hlsl" "${fx}/motion_view.hlsl"
+    "${fx}/temporal.hlsl" "${fx}/temporal_light.hlsl" "${fx}/copy.hlsl" "${fx}/was.hlsl" "${fx}/contact.hlsl"
     "${fx}/hdr_curve.hlsl" "${fx}/hdr_interface.hlsl" "${fx}/hdr_out.hlsl" "${fx}/hdr_portal.hlsl"
   COMMENT "Compiling the fix's shaders"
   VERBATIM)

@@ -16,11 +16,16 @@
 #include "core/patch_settings.h"
 #include "frame.h"
 #include "hdr.h"
+#include "motion.h"
+#include "motion_shaders.h"
+#include "particles.h"
+#include "temporal.h"
 #include "display_page.h"
 #include "online_play.h"
 #include "pad_icons.h"
 #include "pads.h"
 #include "shaders.h"
+#include "upscale.h"
 
 namespace {
 
@@ -28,9 +33,14 @@ namespace {
 
 struct Config {
     bool sideBySide;
-    int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo, trackDecals, padIcons;
+    int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo, ownContact, ownParticles, trackDecals, padIcons;
     float scale, detail;
     int trace, shotEvery, view, ownFrame;
+    bool temporal;
+    int between; // frame generation: 0 off, 1 FSR, 2 DLSS (3: a copy, for tests)
+    int screenHz; // for tests, in place of the real one
+    int upscaler; // 0: none, 1: FSR, 2: DLSS, 3: a copy, for tests
+    int motion; // 2: on and off in turn every 64 frames, to measure what it costs
     bool hdr, hdrGameCurve;
     int hdrPeak; // 0: what the screen says
     hdr::Levels levels;
@@ -85,7 +95,13 @@ void loadConfig() {
     cfg.rateTest = iniInt(L"Debug", L"OnlineRateTest", 0);
     cfg.trace = iniInt(L"Debug", L"Trace", 0);
     cfg.shotEvery = iniInt(L"Debug", L"ScreenshotEvery", 0);
-    cfg.view = clampi(iniInt(L"Debug", L"View", 0), 0, 1);
+    cfg.view = clampi(iniInt(L"Debug", L"View", 0), 0, 2);
+    cfg.temporal = iniInt(L"Debug", L"Temporal", 0) == 1;
+    cfg.upscaler = clampi(iniInt(L"Graphics", L"Upscaler", 0), 0, 3);
+    cfg.between = clampi(iniInt(L"Graphics", L"FrameGeneration", 0), 0, 3);
+    cfg.screenHz = iniInt(L"Debug", L"ScreenHz", 0);
+    cfg.motion = iniInt(L"Debug", L"Motion", 0);
+    if (!cfg.motion) cfg.motion = cfg.view == 2 || cfg.temporal || cfg.upscaler || cfg.between;
     cfg.ownFrame = iniInt(L"Debug", L"OwnFrame", 0);
     cfg.hdr = iniInt(L"HDR", L"Enabled", 0) == 1;
     cfg.hdrPeak = iniInt(L"HDR", L"Peak", 0);
@@ -171,6 +187,7 @@ double g_noWait = 0.0;    // the game's own Sleep(1) limiter, switched off
 float g_step = 1 / 60.f;  // the camera's frame length while paused
 LARGE_INTEGER g_freq, g_next;
 UINT g_vsyncHz;           // the rate V-Sync holds, 0 when it's off
+UINT g_betweenHz;         // the same for frame generation, which shares it out between two pictures
 bool g_ratePatched;       // every frame rate patch went in
 
 // Online everyone runs at 60, from hosting or joining until they leave: the physics then takes the game's own steps of
@@ -407,6 +424,48 @@ void __fastcall sunEnd(BYTE* view, void*, void*) {
     s.frames = 0;
 }
 
+// ---- Effects. The game builds its sparks, trails and markers in buffers of 48 MB in all, and asks for new ones every
+// frame, for 1 or 2 thousand points. Direct3D then has to find that much memory again, for which it waits until the
+// graphics card is done with the last: the processor and the card took turns instead of working at the same time. Here
+// each frame goes on where the last one stopped. Only at the end of a buffer it starts over, long after the card was there.
+
+struct Effects { // one buffer pair of three sets, as the game has it
+    BYTE *points, *corners; // where to write, while it's open
+    UINT cornersUsed, pointsUsed;
+    int open;
+    BYTE *cornerBuffer, *pointBuffer; // +c how many there's room for, +18 Direct3D's buffer, +1c how it's locked
+};
+struct EffectsRing {
+    Effects* game;
+    void *points, *corners;
+    DWORD since; // the frame it started over in
+} g_effects[8];
+
+void __fastcall openEffects(Effects* e, void*, BYTE* renderer) {
+    const auto open = [&] { reinterpret_cast<void(__thiscall*)(Effects*, BYTE*)>(0x629060)(e, renderer); };
+    EffectsRing* r = nullptr;
+    for (auto& i : g_effects)
+        if (!r && (i.game == e || !i.game)) r = &i;
+    if (e->open || !r) return open();
+    const auto at = [](BYTE* p, UINT offset) -> DWORD& { return *reinterpret_cast<DWORD*>(p + offset); };
+    void *const points = reinterpret_cast<void*>(at(e->pointBuffer, 0x18)), *const corners = reinterpret_cast<void*>(at(e->cornerBuffer, 0x18));
+    const bool same = r->game == e && r->points == points && r->corners == corners;
+    UINT point = e->pointsUsed, corner = e->cornersUsed;
+    const bool room = same && point < at(e->pointBuffer, 0xc) / 4 && corner < at(e->cornerBuffer, 0xc) / 4; // three quarters are always left for a frame
+    const DWORD frame = *reinterpret_cast<const DWORD*>(0xbc0d54);
+    const bool longAgo = same && frame - r->since > 4; // the card is at most three frames behind
+    if (!room) {
+        point = corner = 0;
+        *r = {e, points, corners, frame};
+    }
+    const DWORD how = D3DLOCK_NOSYSLOCK | (room || longAgo ? D3DLOCK_NOOVERWRITE : D3DLOCK_DISCARD);
+    at(e->pointBuffer, 0x1c) = at(e->cornerBuffer, 0x1c) = how;
+    open();
+    if (!e->points || !e->corners) return;
+    e->pointsUsed = point;
+    e->cornersUsed = corner;
+}
+
 // ---- Title screen. The game's own mistake: the thin line above the button prompts, shared by every menu, is on layer
 // 59, in front of the title's logo on layer 100. While the logo shows, the line goes between it and the bar behind it.
 
@@ -545,6 +604,11 @@ frame::Wants frameWants() {
     frame::Wants w;
     w.own = cfg.ownFrame == 2 ? GetTickCount() / 1000 % 2 : cfg.ownFrame;
     w.view = frame::View(cfg.view);
+    if (temporal::on()) {
+        w.own = w.temporal = true;
+        w.fxaa = !cfg.temporal && upscale::wanted() == upscale::Method::None; // only frame generation
+        w.bare = cfg.between;
+    }
     if (g_hdr) {
         w.own = true;
         w.format = D3DFMT_A16B16G16R16F;
@@ -944,12 +1008,23 @@ void replaceShaders() {
     for (DWORD h : {0x8c22fe5au, 0x7bcabc8eu}) frame::replace(h, kShadowPlain);
     for (DWORD h : {0x5182797bu, 0xc47245ccu}) frame::replace(h, kShadowBlend);
     frame::replace(0xc4cad91c, kShadowLast);
+    static const auto filter = reinterpret_cast<const uint32_t*>(kShadowWater);
+    for (DWORD h : motion::kWaterShaders)
+        frame::change(h, [](const DWORD* game, std::vector<uint32_t>& code) { return motion::rewriteShadow(reinterpret_cast<const uint32_t*>(game), filter, code); });
+    motion::filterShadows(filter);
 }
 
 HRESULT STDMETHODCALLTYPE DrawIndexed(IDirect3DDevice9* dev, D3DPRIMITIVETYPE t, INT base, UINT lo, UINT n, UINT start, UINT prims) {
     HRESULT hr;
+    motion::Draw vectors(dev);
     if (frame::vertexKind() == frame::Kind::Interface && (g_fitX * g_fitY != 1 || cfg.sideBySide) && t == D3DPT_TRIANGLELIST && drawInterface(dev, base, lo, n, start, prims, hr)) return hr;
-    if (!frame::swaps()) return o_DrawIndexed(dev, t, base, lo, n, start, prims);
+    if (!frame::swaps()) {
+        const bool mask = frame::pixelKind() == frame::Kind::ShadowMask && contact::maskStarts(dev);
+        hr = o_DrawIndexed(dev, t, base, lo, n, start, prims);
+        if (mask) contact::maskEnds(dev);
+        else if (vectors.again()) o_DrawIndexed(dev, t, base, lo, n, start, prims);
+        return hr;
+    }
     frame::beforeDraw(dev); // lens water, the screen portal
     hr = o_DrawIndexed(dev, t, base, lo, n, start, prims);
     frame::afterDraw(dev);
@@ -989,6 +1064,7 @@ void blurOcclusion(IDirect3DDevice9* dev, UINT lo, UINT n, UINT prims, const voi
 
 HRESULT STDMETHODCALLTYPE DrawIndexedUP(IDirect3DDevice9* dev, D3DPRIMITIVETYPE t, UINT lo, UINT n, UINT prims, const void* idx,
                                         D3DFORMAT f, const void* v, UINT stride) {
+    motion::Draw vectors(dev);
     if (frame::swaps()) {
         frame::beforeDraw(dev);
         const HRESULT hr = frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, v, stride);
@@ -997,8 +1073,14 @@ HRESULT STDMETHODCALLTYPE DrawIndexedUP(IDirect3DDevice9* dev, D3DPRIMITIVETYPE 
     }
     const auto kind = frame::pixelKind();
     const bool ao = kind == frame::Kind::Occlusion;
-    if (!cfg.smoothAo || !(ao || kind == frame::Kind::OcclusionDepth) || t != D3DPT_TRIANGLELIST || lo || n != 4 || stride < 16 || stride > 64)
-        return frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, v, stride);
+    if (kind == frame::Kind::Combine) contact::combined(dev);
+    if (!cfg.smoothAo || !(ao || kind == frame::Kind::OcclusionDepth) || t != D3DPT_TRIANGLELIST || lo || n != 4 || stride < 16 || stride > 64) {
+        const HRESULT hr = frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, v, stride);
+        if (SUCCEEDED(hr) && t == D3DPT_TRIANGLELIST && prims == 2) contact::light(dev, {lo, n, prims, idx, f, v, stride});
+        if (ao && SUCCEEDED(hr) && t == D3DPT_TRIANGLELIST) motion::occlusion(dev, {lo, n, prims, idx, f, v, stride}, false);
+        if (vectors.again()) frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, v, stride);
+        return hr;
+    }
     // A half-size pixel's centre is exactly on the edge between full-size depth texels, so which one it reads is up to
     // the GPU's rounding. Move to the middle of one.
     BYTE q[256];
@@ -1009,7 +1091,10 @@ HRESULT STDMETHODCALLTYPE DrawIndexedUP(IDirect3DDevice9* dev, D3DPRIMITIVETYPE 
         p[3] += 0.5f / g_drawH;
     }
     HRESULT hr = frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, q, stride);
-    if (ao && SUCCEEDED(hr)) blurOcclusion(dev, lo, n, prims, idx, f, v, stride);
+    if (ao && SUCCEEDED(hr)) {
+        blurOcclusion(dev, lo, n, prims, idx, f, v, stride);
+        motion::occlusion(dev, {lo, n, prims, idx, f, q, stride}, true);
+    }
     return hr;
 }
 
@@ -1099,8 +1184,8 @@ UINT g_adapter;
 
 // Fullscreen: use the display mode that best fits the frame rate instead of the fixed 60 Hz.
 UINT pickRefresh(UINT w, UINT h, UINT asked) {
-    if (cfg.fps && cfg.fps <= 60) return asked;
-    UINT want = cfg.fps ? cfg.fps : 100000, best = 0;
+    if (cfg.fps && cfg.fps <= 60 && !cfg.between) return asked;
+    UINT want = !cfg.fps ? 100000 : cfg.between ? std::max(cfg.fps, 60) * 2 - 1 : cfg.fps, best = 0; // 119.88 Hz counts as 119
     for (UINT i = 0, n = g_d3d->GetAdapterModeCount(g_adapter, D3DFMT_X8R8G8B8); i < n; i++) {
         D3DDISPLAYMODE m;
         if (FAILED(g_d3d->EnumAdapterModes(g_adapter, D3DFMT_X8R8G8B8, i, &m)) || m.Width != w || m.Height != h) continue;
@@ -1132,6 +1217,8 @@ void beforeSwapChain(D3DPRESENT_PARAMETERS* p) {
         if (SUCCEEDED(g_d3d->GetAdapterDisplayMode(g_adapter, &m))) hz = m.RefreshRate;
     }
     g_vsyncHz = p->PresentationInterval != D3DPRESENT_INTERVAL_IMMEDIATE ? hz : 0;
+    g_betweenHz = cfg.screenHz ? cfg.screenHz : g_vsyncHz;
+    if (cfg.between && g_betweenHz < 118) logf("frame generation: off, it needs V-Sync and a screen of 120 Hz or more (%u)", g_betweenHz);
     logf("swap chain %ux%u %s %u Hz, interval %lx, limiter %s", g_realW, g_realH, p->Windowed ? "windowed" : "fullscreen",
          hz, p->PresentationInterval, !cfg.fps ? "off" : g_vsyncHz && g_vsyncHz <= UINT(cfg.fps) + 1 ? "V-Sync" : "own");
 }
@@ -1141,6 +1228,8 @@ struct Sampler { DWORD min = D3DTEXF_POINT, mip = D3DTEXF_NONE; } g_samplers[16]
 // Trilinear and bilinear-mipmapped surfaces become anisotropic. Samplers without mipmaps (shadow maps,
 // post-processing, the HUD) keep what the game asked for.
 HRESULT STDMETHODCALLTYPE SetSamplerState(IDirect3DDevice9* dev, DWORD i, D3DSAMPLERSTATETYPE t, DWORD v) {
+    if (cfg.upscaler && t == D3DSAMP_MIPMAPLODBIAS && temporal::gameMipBias(dev, i, v)) return D3D_OK;
+    if (cfg.aniso <= 1) return frame::raw.SetSamplerState(dev, i, t, v);
     if (t == D3DSAMP_MAXANISOTROPY) return D3D_OK;
     if (i < 16 && (t == D3DSAMP_MINFILTER || t == D3DSAMP_MIPFILTER)) {
         Sampler& s = g_samplers[i];
@@ -1187,12 +1276,15 @@ void startHdr(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
     logf("reset %08lx", dev->Reset(p));
 }
 
+void freeShown();
 HRESULT STDMETHODCALLTYPE Reset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
     D3DPRESENT_PARAMETERS mine = *p;
     const bool was = g_hdr;
     g_hdr = cfg.hdr && g_screen.takes; // the game's Display Options may have changed it
     beforeSwapChain(&mine);
     frame::release();
+    motion::release();
+    freeShown();
     releaseEffects();
     HRESULT hr = o_Reset(dev, &mine);
     logf("reset %08lx%s", hr, g_hdr == was ? "" : g_hdr ? ", HDR on" : ", HDR off");
@@ -1221,7 +1313,7 @@ display_page::Settings displayNow() {
 void displayApply(const display_page::Settings& s) {
     const float peak = cfg.levels.peak;
     cfg.levels = s.levels;
-    cfg.view = s.view;
+    if (cfg.view < 2) cfg.view = s.view;
     if (g_hdr && s.levels.peak != peak && g_shown) hdr::start(g_shown, cfg.levels);
     if (s.hdr == g_hdr) {
         if (g_screen.takes) cfg.hdr = s.hdr;
@@ -1265,6 +1357,43 @@ void displayKeep(const display_page::Settings& s, const display_page::Settings& 
     logf("settings: %s", ok ? "saved" : "couldn't be saved");
 }
 
+// Frame generation, evenly spaced by the screen itself: with V-Sync every picture takes the next refresh, so the one in
+// between is shown first, for half of the refreshes a frame lasts, and then the real one.
+struct Shown { frame::Picture now, bare, between; UINT w, h; bool hdr; } g_shownTwice; // bare: without the interface, which mustn't be moved along with the road
+void freeShown() { g_shownTwice.now.free(); g_shownTwice.bare.free(); g_shownTwice.between.free(); g_shownTwice = {}; }
+
+IDirect3DSurface9* finishedPicture(IDirect3DDevice9* dev) { // where the last pass goes instead of the back buffer, or null
+    if (!cfg.between || g_betweenHz < 118 || !upscale::ready() || !frame::backBuffer()) return nullptr;
+    Shown& s = g_shownTwice;
+    if (!s.now.surface || s.w != g_realW || s.h != g_realH || s.hdr != g_hdr) {
+        freeShown();
+        const D3DFORMAT f = g_hdr ? D3DFMT_A2R10G10B10 : D3DFMT_A8R8G8B8;
+        const HRESULT x = s.now.make(dev, g_realW, g_realH, f), y = s.between.make(dev, g_realW, g_realH, f), z = s.bare.make(dev, g_realW, g_realH, f);
+        logf("frame generation: pictures %08lx %08lx %08lx, screen %u Hz", x, y, z, g_betweenHz);
+        s.w = g_realW, s.h = g_realH, s.hdr = g_hdr;
+        if (FAILED(x) || FAILED(y) || FAILED(z)) cfg.between = 0;
+    }
+    return cfg.between ? s.now.surface : nullptr;
+}
+
+// For how many of the screen's refreshes the picture in between shows: half of those a frame lasts, going by the last ones.
+int betweenRefreshes() {
+    static LARGE_INTEGER last;
+    static float lasts = 1 / 60.f; // seconds
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    const float s = float(double(now.QuadPart - last.QuadPart) / g_freq.QuadPart);
+    last = now;
+    if (s < 0.1f) lasts += (s - lasts) * 0.1f;
+    return std::max(1, int(lasts * g_betweenHz / 2 + 0.25f));
+}
+
+void toScreen(IDirect3DDevice9* dev, IDirect3DSurface9* from) {
+    IDirect3DSurface9* back = nullptr;
+    if (SUCCEEDED(frame::raw.GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) dev->StretchRect(from, nullptr, back, nullptr, D3DTEXF_NONE);
+    drop(back);
+}
+
 HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RECT* b, HWND w, const RGNDATA* d) {
     IDirect3DSurface9* back = nullptr;
     if (frame::backBuffer() || g_movie.right || cfg.trace || cfg.shotEvery) frame::raw.GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
@@ -1272,9 +1401,24 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     g_shown = dev;
     const display_page::Place square = display_page::choosingPeak();
     cfg.levels.test = !g_hdr || square == display_page::Place::No ? 0 : square == display_page::Place::Above ? 0.34f : 0.73f;
-    if (back) frame::lastPass(dev, back);
+    IDirect3DSurface9* const finished = finishedPicture(dev);
+    const bool bare = back && frame::lastPass(dev, finished ? finished : back, finished ? g_shownTwice.bare.surface : nullptr);
+    if (finished) toScreen(dev, finished);
     if (back) debugFrame(dev, back);
     drop(back);
+    const bool twice = upscale::between(dev, bare ? g_shownTwice.now.texture : nullptr, g_shownTwice.bare.texture, g_shownTwice.between.texture);
+    if (cfg.motion == 2) {
+        motion::putAway(dev);
+        motion::want(*reinterpret_cast<const DWORD*>(0xbc0d54) / 64 % 2);
+        if (cfg.temporal) temporal::want(motion::on());
+    }
+    if (upscale::active()) {
+        upscale::update(dev, g_drawW, g_drawH, {g_realW, g_realH, g_hdr, cfg.levels.peak});
+        temporal::want(motion::on() && upscale::ready());
+    }
+    if (cfg.ownParticles == 2) contact::leaveOut(cfg.ownContact, *reinterpret_cast<const DWORD*>(0xbc0d54) / 64 % 2);
+    motion::markShadows(cfg.smoothShadows && !cfg.ownContact && upscale::generates());
+    particles::want(upscale::generates());
     if (!g_unpatched) {
         pads::update(logf);
         if (cfg.padIcons) pad_icons::update();
@@ -1282,6 +1426,13 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     }
     useRealFrameTime();
     limitFrameRate();
+    if (twice) {
+        for (int i = betweenRefreshes(); i > 0; i--) {
+            toScreen(dev, g_shownTwice.between.surface);
+            o_Present(dev, a, b, w, d);
+        }
+        toScreen(dev, finished);
+    }
     const HRESULT hr = o_Present(dev, a, b, w, d);
     frame::want(dev, frameWants()); // nothing to do unless something was changed
     return hr;
@@ -1314,10 +1465,11 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, H
     startHdr(dev, &mine);
     auto set = [&](auto& orig, int i, auto fn) { if (auto was = hookVtable(dev, i, fn)) orig = was; };
     frame::attach(dev, [](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); }, logf);
+    if (cfg.motion) motion::attach(dev, [](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); });
     hookDraws(dev);
     set(o_Reset, 16, Reset);
     set(o_Present, 17, Present);
-    if (cfg.aniso > 1) hookVtable(dev, 69, SetSamplerState);
+    if (cfg.aniso > 1 || cfg.upscaler) hookVtable(dev, 69, SetSamplerState);
     if (cfg.trace || cfg.padIcons) set(o_CreateTexture, 23, CreateTexture);
     if (cfg.padIcons) hookVtable(dev, 65, SetTexture);
     setupDevice(dev, mine.BackBufferFormat);
@@ -1388,6 +1540,16 @@ void debugFrame(IDirect3DDevice9* dev, IDirect3DSurface9* back) {
     if (cfg.trace && t >= 5) {
         logf("fps %.2f, detail %ld of %ld raised", frames / t, g_raised, g_picks);
         if (g_sunAsked) logf("sun: %d of %d answers late", g_sunLate, g_sunAsked);
+        if (motion::on()) {
+            const motion::Counts c = motion::counts();
+            const double n = frames;
+            logf("motion, per frame: %.1f views, %.0f draws, %.0f not marked, %.1f refused | parts: %.0f still, %.1f moved, %.2f with their entity, %.2f new | "
+                 "animated %.1f, %.2f new | many at once %.1f, no room %.1f, another camera %.1f, water %.1f, late %.0f, again %.0f: particles %.1f, not placed %.1f; not halfway %.1f, no shader %.1f", c.views / n, c.draws / n, c.masked / n, c.refused / n,
+                 c.still / n, c.moved / n, c.byEntity / n, c.none / n, c.skinned / n, c.skinnedNone / n, c.instanced / n, c.full / n, c.otherCamera / n, c.water / n, c.late / n,
+                 c.layered / n, c.placed / n, c.notPlaced / n, c.notHalfway / n, c.notLayered / n);
+            const particles::Counts p = particles::counts();
+            if (p.sets) logf("particles, per frame: %.1f sets, %.0f of them, %.1f not born yet; %lu sets not as expected", p.sets / n, p.drawn / n, p.unborn / n, p.differs);
+        }
         g_raised = g_picks = g_sunAsked = g_sunLate = 0;
         frames = 0;
         start = now;
@@ -1608,6 +1770,21 @@ void patchCode() {
     }
     if (!iniInt(L"Debug", L"OwnMenus", 0)) logf("display options: %s", display_page::install({hdrOffered, displayNow, displayApply, displayKeep}, poke) ? "ok" : "unexpected code, left out");
     if (!iniInt(L"Debug", L"OwnBrightness", 0)) patchBrightness();
+    if (cfg.motion) motion::want(motion::install({poke, hookCall}, logf));
+    if ((cfg.temporal || cfg.upscaler || cfg.between) && motion::on() && temporal::install({poke, hookCall}, logf)) {
+        temporal::want(cfg.temporal && !cfg.upscaler && !cfg.between);
+        upscale::install((std::wstring(g_dir) + L"upscalers").c_str(), logf);
+        constexpr upscale::Method kMethods[] = {upscale::Method::None, upscale::Method::Fsr, upscale::Method::Dlss, upscale::Method::Copy};
+        upscale::preset(iniInt(L"Debug", L"DlssPreset", 12)); // L: K, Nvidia's choice for DLAA, blurs a road that rushes past
+        upscale::debugPicture(iniInt(L"Debug", L"GeneratorView", 0));
+        cfg.ownContact = iniInt(L"Debug", L"OwnContact", 0);
+        cfg.ownParticles = iniInt(L"Debug", L"OwnParticles", 0); // 2: in turn, like Motion
+        contact::leaveOut(cfg.ownContact, cfg.ownParticles);
+        contact::effectsAt(iniInt(L"Debug", L"EffectsAt", 50), iniInt(L"Debug", L"EffectsAlone", 0));
+        particles::install({poke, hookCall}, logf);
+        temporal::wantMipBias(iniInt(L"Debug", L"MipBias", -100) / 100.f); // log2(drawn / shown) - 1
+        upscale::want(kMethods[cfg.upscaler], kMethods[cfg.between]);
+    }
     if (!iniInt(L"Debug", L"OwnLayers", 0)) {
         bool layers = hookCall(0x49dd0f, 0x493a90, reinterpret_cast<void*>(drawInterfaceList), "interface list") &&
                       hookCall(0x697b2f, 0x493a90, reinterpret_cast<void*>(drawInterfaceList), "interface list 2");
@@ -1618,6 +1795,11 @@ void patchCode() {
                       hookCall(0x533910, 0x530bd0, reinterpret_cast<void*>(sunBegin), "sun begin") &&
                       hookCall(0x533bd5, 0x530bf0, reinterpret_cast<void*>(sunEnd), "sun end");
         logf("lens flares: %s", flares ? "ok" : "INCOMPLETE");
+    }
+    if (!iniInt(L"Debug", L"OwnEffects", 0)) {
+        bool effects = hookCall(0x6290f3, 0x629060, reinterpret_cast<void*>(openEffects), "effects") &&
+                       hookCall(0x6290fc, 0x629060, reinterpret_cast<void*>(openEffects), "effects 2");
+        logf("effects: %s", effects ? "ok" : "INCOMPLETE");
     }
     if (HMODULE w = LoadLibraryW(L"winmm.dll"))
         if (auto f = reinterpret_cast<UINT(WINAPI*)(UINT)>(GetProcAddress(w, "timeBeginPeriod"))) f(1);
