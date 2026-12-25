@@ -44,7 +44,11 @@ Row g_rows[48] = {
     {0x9317db1d, Kind::LensWater}, {0xa1974c57, Kind::LensWater}, // the second not seen in use
     {0x144ff81b, Kind::Portal},
 };
-int g_rowCount = 17;
+int g_rowCount = [] {
+    int n = 0;
+    while (g_rows[n].hash) n++;
+    return n;
+}();
 
 Row* rowOf(DWORD hash) {
     for (int i = 0; i < g_rowCount; i++)
