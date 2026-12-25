@@ -41,12 +41,14 @@ struct Config {
     int screenHz; // for tests, in place of the real one
     int upscaler; // 0: none, 1: FSR, 2: DLSS, 3: a copy, for tests
     int motion; // 2: on and off in turn every 64 frames, to measure what it costs
+    bool motionForUpscaler; // the vectors are on only because FSR or DLSS needs them
     bool hdr, hdrGameCurve;
     int hdrPeak; // 0: what the screen says
     hdr::Levels levels;
     bool online;
     int rateTest; // seconds between switching the online frame rate on and off, for tests
 } cfg;
+constexpr upscale::Method kMethods[] = {upscale::Method::None, upscale::Method::Fsr, upscale::Method::Dlss, upscale::Method::Copy}; // by Upscaler
 
 wchar_t g_ini[MAX_PATH], g_dir[MAX_PATH];
 FILE* g_log;
@@ -74,6 +76,19 @@ float iniFloat(const wchar_t* s, const wchar_t* k, float d) {
 }
 int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+// [Graphics] DlssPreset, read as the launcher reads it (core/patch_settings). L unless set: K, Nvidia's choice
+// for DLAA, blurs a road that rushes towards the camera.
+int dlssPreset() {
+    wchar_t b[16];
+    GetPrivateProfileStringW(L"Graphics", L"DlssPreset", L"", b, 16, g_ini);
+    char s[16];
+    for (int i = 0; i < 16; ++i) s[i] = b[i] < 128 ? char(b[i]) : '?';
+    const int preset = s[0] ? tl::dlssPresetFromName(s) : tl::PatchSettings{}.dlssPreset;
+    if (preset >= 0) return preset;
+    logf("DlssPreset=%s isn't J, K, L, M or Auto: using L", s);
+    return tl::PatchSettings{}.dlssPreset;
+}
+
 void loadConfig() {
     cfg.fps = iniInt(L"Display", L"FrameRate", 60);
     if (cfg.fps) cfg.fps = clampi(cfg.fps, 30, 1000);
@@ -99,8 +114,19 @@ void loadConfig() {
     cfg.temporal = iniInt(L"Debug", L"Temporal", 0) == 1;
     cfg.upscaler = clampi(iniInt(L"Graphics", L"Upscaler", 0), 0, 3);
     cfg.between = clampi(iniInt(L"Graphics", L"FrameGeneration", 0), 0, 3);
+    // FSR and DLSS need their files. Without them nothing of theirs is set up: as with Upscaler=0.
+    const std::wstring upscalers = std::wstring(g_dir) + L"upscalers";
+    if (const char* why = upscale::missing(upscalers.c_str(), kMethods[cfg.upscaler], upscale::Method::None)) {
+        logf("anti-aliasing: the game's own, as %s", why);
+        cfg.upscaler = 0;
+    }
+    if (const char* why = upscale::missing(upscalers.c_str(), upscale::Method::None, kMethods[cfg.between])) {
+        logf("frame generation: off, as %s", why);
+        cfg.between = 0;
+    }
     cfg.screenHz = iniInt(L"Debug", L"ScreenHz", 0);
     cfg.motion = iniInt(L"Debug", L"Motion", 0);
+    cfg.motionForUpscaler = !cfg.motion && cfg.view != 2 && !cfg.temporal && (cfg.upscaler || cfg.between);
     if (!cfg.motion) cfg.motion = cfg.view == 2 || cfg.temporal || cfg.upscaler || cfg.between;
     cfg.ownFrame = iniInt(L"Debug", L"OwnFrame", 0);
     cfg.hdr = iniInt(L"HDR", L"Enabled", 0) == 1;
@@ -1394,6 +1420,21 @@ void toScreen(IDirect3DDevice9* dev, IDirect3DSurface9* from) {
     drop(back);
 }
 
+// FSR or DLSS failed or ended (upscale.cpp logged why). From here on the patch is as with Upscaler=0: the helper is
+// gone, the game's FXAA and mip bias are back, and the motion vectors stop unless something else asked for them.
+void fallBack(IDirect3DDevice9* dev) {
+    upscale::want(upscale::Method::None, upscale::Method::None);
+    cfg.upscaler = cfg.between = 0;
+    if (cfg.motionForUpscaler) {
+        motion::putAway(dev);
+        motion::want(false);
+        cfg.motion = 0;
+    }
+    temporal::want(cfg.temporal && motion::on());
+    temporal::mipBias(dev, false);
+    logf("anti-aliasing: the game's own from now on");
+}
+
 HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RECT* b, HWND w, const RGNDATA* d) {
     IDirect3DSurface9* back = nullptr;
     if (frame::backBuffer() || g_movie.right || cfg.trace || cfg.shotEvery) frame::raw.GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back);
@@ -1414,7 +1455,10 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     }
     if (upscale::active()) {
         upscale::update(dev, g_drawW, g_drawH, {g_realW, g_realH, g_hdr, cfg.levels.peak});
-        temporal::want(motion::on() && upscale::ready());
+        if (upscale::gaveUp())
+            fallBack(dev);
+        else
+            temporal::want(motion::on() && upscale::ready());
     }
     if (cfg.ownParticles == 2) contact::leaveOut(cfg.ownContact, *reinterpret_cast<const DWORD*>(0xbc0d54) / 64 % 2);
     motion::markShadows(cfg.smoothShadows && !cfg.ownContact && upscale::generates());
@@ -1774,8 +1818,7 @@ void patchCode() {
     if ((cfg.temporal || cfg.upscaler || cfg.between) && motion::on() && temporal::install({poke, hookCall}, logf)) {
         temporal::want(cfg.temporal && !cfg.upscaler && !cfg.between);
         upscale::install((std::wstring(g_dir) + L"upscalers").c_str(), logf);
-        constexpr upscale::Method kMethods[] = {upscale::Method::None, upscale::Method::Fsr, upscale::Method::Dlss, upscale::Method::Copy};
-        upscale::preset(iniInt(L"Debug", L"DlssPreset", 12)); // L: K, Nvidia's choice for DLAA, blurs a road that rushes past
+        upscale::preset(dlssPreset());
         upscale::debugPicture(iniInt(L"Debug", L"GeneratorView", 0));
         cfg.ownContact = iniInt(L"Debug", L"OwnContact", 0);
         cfg.ownParticles = iniInt(L"Debug", L"OwnParticles", 0); // 2: in turn, like Motion

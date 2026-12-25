@@ -67,6 +67,15 @@ struct FixView {
     std::string error;     // the last failure, under the row
 };
 
+// The upscalers folder beside the game (docs/TEMPORAL.md): the patch's helper and each maker's files.
+// Nvidia's isn't included with the patch. Looked at when Graphics opens and when the window comes back.
+struct UpscalerFiles {
+    bool helper = false;  // TransformedUpscaler.exe
+    bool fsr = false;     // AMD's loader and upscaler
+    bool dlss = false;    // nvngx_dlss.dll
+    friend bool operator==(const UpscalerFiles&, const UpscalerFiles&) = default;
+};
+
 struct AppState {
     Profile* profile = nullptr;
     DisplayMode desktop;
@@ -102,7 +111,7 @@ struct AppState {
     bool requestQuit = false;
     bool requestWindowMode = false;  // prefs.windowed changed
     unsigned requestIdentify = 0;    // SDL joystick id to rumble
-    int requestOpenFolder = 0;       // 1 settings, 2 game
+    int requestOpenFolder = 0;       // 1 settings, 2 game, 3 the game's upscalers (made if missing)
     const wchar_t* requestOpenPage = nullptr;  // a web page, for the browser
     bool requestReset = false;
     bool requestRebind = false;  // custom bindings changed in launcher.ini
@@ -124,6 +133,7 @@ struct AppState {
     bool racersImporting() const { return racers.importing() || miku.importing(); }
     bool racersBusy() const { return racers.busy || miku.busy; }
     FixView fix;
+    UpscalerFiles upscalers;
     std::string onlineCode;  // what players compare to race online (fix/content_id.h); empty until read
     bool onlineUnreadable = false;  // the game's files couldn't be read: online stays off
 };

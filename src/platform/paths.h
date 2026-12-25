@@ -18,6 +18,8 @@ struct Paths {
     std::wstring patchIni() const { return gameDir + L"\\TransformedFix.ini"; }
     std::wstring patchPlugin() const { return gameDir + L"\\TransformedFix.asi"; }
     std::wstring patchLoader() const { return gameDir + L"\\" + kPatchLoader; }
+    // FSR's and DLSS's files and the patch's helper that runs them (docs/TEMPORAL.md).
+    std::wstring upscalersDir() const { return gameDir + L"\\upscalers"; }
     std::wstring settingsXml() const { return sartDir + L"\\settings.xml"; }
     std::wstring controllersXml() const { return sartDir + L"\\controllers.xml"; }
     std::wstring launcherIni() const { return sartDir + L"\\launcher.ini"; }

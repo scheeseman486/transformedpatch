@@ -119,7 +119,7 @@ int stepperRow(Ctx& c, Id id, Rect r, std::string_view label, std::string_view v
 }
 
 int optionRow(Ctx& c, Id id, Rect r, std::string_view label, std::span<const char* const> options, int selected,
-              float padX) {
+              float padX, unsigned unavailable) {
     const ItemState s = c.ui.item(id, r, Ui::Focusable | Ui::Adjustable);
     rowBackground(c, r, s, label);
     const int n = static_cast<int>(options.size());
@@ -134,19 +134,27 @@ int optionRow(Ctx& c, Id id, Rect r, std::string_view label, std::span<const cha
     for (int i = 0; i < n; ++i) {
         const float w = c.p.textWidth(Font::SemiBold, 16, options[static_cast<std::size_t>(i)]) + 2 * padX;
         const Rect b{x, group.y + 4, w, h};
-        const ItemState o = c.ui.clickable(id ^ (0x85EBCA6Bu + static_cast<Id>(i)), b);
+        const bool can = !(unavailable >> i & 1u);
+        const ItemState o = can ? c.ui.clickable(id ^ (0x85EBCA6Bu + static_cast<Id>(i)), b) : ItemState{};
         const bool on = i == selected;
         if (on)
-            c.p.fill(b, o.hovered ? darken(col::Blue) : col::Blue, 7);
+            c.p.fill(b, !can ? col::Chevron : o.hovered ? darken(col::Blue) : col::Blue, 7);
         else if (o.hovered)
             c.p.fill(b, col::HoverFill, 7);
-        c.p.textIn(b, Font::SemiBold, 16, on ? col::White : col::Ink2, options[static_cast<std::size_t>(i)], 0.5f);
+        c.p.textIn(b, Font::SemiBold, 16, on ? col::White : can ? col::Ink2 : col::SwitchOff,
+                   options[static_cast<std::size_t>(i)], 0.5f);
         if (o.activated)
             result = i;
         x += w + 4;
     }
-    if (s.adjust)
-        result = std::clamp(selected + s.adjust, 0, n - 1);
+    if (s.adjust) {
+        // To the next one that can be chosen, if there is one that way.
+        for (int i = selected + s.adjust; i >= 0 && i < n; i += s.adjust)
+            if (!(unavailable >> i & 1u)) {
+                result = i;
+                break;
+            }
+    }
     return result;
 }
 

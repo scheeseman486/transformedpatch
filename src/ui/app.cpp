@@ -56,12 +56,13 @@ PadFamily familyOf(SDL_GamepadType t) {
 }
 
 // --page for screenshots: "graphics", optionally with ":pad", ":keys", ":ps", ":ps4", ":nintendo", ":nintendosteam",
-// ":demo" (sample controllers) and ":p2" to ":p4" (whose Bindings).
+// ":demo" (sample controllers), ":rtx" (a sample Nvidia RTX card) and ":p2" to ":p4" (whose Bindings).
 struct PageSpec {
     Page page = Page::Main;
     InputMode mode = InputMode::Mouse;
     PadFamily family = PadFamily::Xbox;
     bool demo = false;
+    bool rtx = false;
     bool online = false;                                 // "online": patched online play on
     bool licences = false;
     bool counting = false;
@@ -93,6 +94,7 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "nintendo") ps.family = PadFamily::Nintendo;
         else if (t == "nintendosteam") ps.family = PadFamily::NintendoSteam;
         else if (t == "demo") ps.demo = true;
+        else if (t == "rtx") ps.rtx = true;
         else if (t == "online") ps.online = true;
         else if (t == "countdown") ps.counting = true;
         else if (t == "listening") ps.listening = true;
@@ -194,6 +196,7 @@ private:
     void refreshRacers(bool repair = false);
     void switchRacers(racers::Who who, bool on);
     void refreshOnlineCode();
+    void refreshUpscalers();
     void updateFix();
     void changeFix(bool install);
     void lookForImage();
@@ -356,6 +359,21 @@ void App::startBackgroundWork() {
     requestScan(0);
     updateFix();
     refreshRacers(true);
+    refreshUpscalers();
+}
+
+// Which of FSR's and DLSS's files are beside the game, for Graphics' anti-aliasing. A few file
+// checks: cheap enough for the main thread.
+void App::refreshUpscalers() {
+    const std::wstring d = prof_.paths.upscalersDir() + L"\\";
+    UpscalerFiles f;
+    f.helper = win::fileExists(d + L"TransformedUpscaler.exe");
+    f.fsr = win::fileExists(d + L"amd_fidelityfx_loader_vk.dll") && win::fileExists(d + L"amd_fidelityfx_upscaler_vk.dll");
+    f.dlss = win::fileExists(d + L"nvngx_dlss.dll");
+    if (!(f == st_.upscalers)) {
+        st_.upscalers = f;
+        redraw_ = std::max(redraw_, 2);
+    }
 }
 
 // While the fix is installed, its loader and patch follow the exe's copy (as the grid plugin
@@ -985,6 +1003,9 @@ void App::handleEvent(const SDL_Event& e) {
     case SDL_EVENT_QUIT:
         st_.requestQuit = true;
         break;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        refreshUpscalers();  // back from putting Nvidia's file in place
+        break;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
     case SDL_EVENT_WINDOW_EXPOSED:
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
@@ -1253,6 +1274,8 @@ void App::frame() {
         redraw_ = std::max(redraw_, 1);
     if (st_.page == Page::Patch && pageAtStart != Page::Patch)
         refreshOnlineCode();
+    if (st_.page == Page::Graphics && pageAtStart != Page::Graphics)
+        refreshUpscalers();
 
     // Closing the racer popover gives focus back to the row it came from.
     if (popoverAtStart && !st_.racersPopover()) {
@@ -1339,7 +1362,11 @@ void App::applyRequests() {
         applyWindowMode();
     }
     if (st_.requestOpenFolder) {
-        openFolder(st_.requestOpenFolder == 1 ? prof_.paths.sartDir : prof_.paths.gameDir);
+        if (st_.requestOpenFolder == 3)
+            win::ensureDir(prof_.paths.upscalersDir());
+        openFolder(st_.requestOpenFolder == 1 ? prof_.paths.sartDir
+                   : st_.requestOpenFolder == 3 ? prof_.paths.upscalersDir()
+                                                : prof_.paths.gameDir);
         st_.requestOpenFolder = 0;
     }
     if (st_.requestOpenPage) {
@@ -1481,6 +1508,10 @@ int App::screenshot() {
     st_.licencesOpen = ps.licences;
     st_.adaptersReady = true;
     st_.adapters = enumerateAdapters();
+    if (ps.rtx)
+        for (Adapter& a : st_.adapters)
+            a.name = "NVIDIA GeForce RTX 3090";
+    refreshUpscalers();
     mode_ = ps.mode;
     st_.glyphs = ps.family;
     if (ps.demo) {

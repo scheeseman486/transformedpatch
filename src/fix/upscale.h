@@ -1,7 +1,8 @@
 #pragma once
 // AMD's or Nvidia's upscaler for the game's picture. They are 64-bit, so a helper beside the game runs them
 // (src/upscaler): this starts it, hands it each frame's pictures in the graphics card's memory and takes the result back,
-// all on the card's own time. Needs DXVK. If the helper can't start, or ends, the game goes on without it.
+// all on the card's own time. Needs DXVK. If its files are missing, the helper can't start, or it ends, the patch is
+// as with neither chosen from then on (fix.cpp, fallBack).
 #include <d3d9.h>
 #include "contact.h"
 #include "frame.h"
@@ -10,9 +11,11 @@ namespace upscale {
 
 enum class Method { None, Copy, Fsr, Dlss }; // Copy: for tests, the picture goes there and back as it is
 
+// Why the folder can't serve these, such as "nvngx_dlss.dll isn't in upscalers", or nullptr if it can.
+const char* missing(const wchar_t* folder, Method antialiasing, Method generation);
 void install(const wchar_t* folder, frame::Log log); // where the helper and the vendors' files are
 void want(Method antialiasing, Method generation); // two separate choices, and they needn't be the same maker's
-void preset(int dlss); // which of DLSS's models: 10 is J, 11 K, 12 L, 13 M. 0: Nvidia's choice
+void preset(int dlss); // which of DLSS's models ([Graphics] DlssPreset): 10 is J, 11 K, 12 L, 13 M. 0: Nvidia's choice
 void debugPicture(bool on); // the vendor's own, in place of the result
 Method wanted();           // for the antialiasing
 bool active();             // either
@@ -25,6 +28,7 @@ struct Output { // the finished picture
 };
 void update(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o);
 bool ready(); // the helper is there
+bool gaveUp(); // it failed or ended, and won't be started again for what is wanted
 bool generates(); // frames, as far as the last one tells: not in split-screen
 
 struct Camera {

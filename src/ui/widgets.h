@@ -25,9 +25,10 @@ float buttonWidth(Ctx& c, std::string_view label, float textSize, bool withGlyph
 void rowBackground(Ctx& c, Rect r, const ItemState& s, std::string_view label);
 // Row with ‹ value ›. Returns -1, 0 or +1.
 int stepperRow(Ctx& c, Id id, Rect r, std::string_view label, std::string_view value, float valueW);
-// Row with a segmented choice. Returns the new selection.
+// Row with a segmented choice. Returns the new selection. Options whose bit is set in `unavailable`
+// are greyed out and can't be chosen; the selection may still be one of them.
 int optionRow(Ctx& c, Id id, Rect r, std::string_view label, std::span<const char* const> options,
-              int selected, float padX = 16);
+              int selected, float padX = 16, unsigned unavailable = 0);
 // Row with a switch. Returns the new value.
 bool switchRow(Ctx& c, Id id, Rect r, std::string_view label, bool on);
 // Row with an action on the right, e.g. "Import from disc ›". Returns true when chosen.

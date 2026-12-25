@@ -25,9 +25,23 @@ struct PatchSettings {
     bool dpiAware = true;
     bool hdr = false;  // its brightness levels are set in the game
     bool buttonIcons = true;  // the game's prompts follow Player 1's pad; off: always Xbox
+    int upscaler = 0;    // anti-aliasing in place of the game's FXAA: 0 none, 1 FSR, 2 DLSS (3: a copy, for tests)
+    int dlssPreset = 12;  // DLSS's model, as its library counts them: see dlssPresetFromName. 12 is L
 
     friend bool operator==(const PatchSettings&, const PatchSettings&) = default;
 };
+
+// [Graphics] DlssPreset: one of DLSS's models by its letter, J, K, L or M (10 to 13, as its library counts
+// them), or Auto (0) for Nvidia's own choice. Any case. -1 for anything else.
+int dlssPresetFromName(std::string_view name);
+std::string_view dlssPresetName(int preset);  // "L", or "Auto"
+
+// The launcher's one Anti-aliasing choice over the game's own option (`fxaa`) and the patch's upscaler: 0 Off, 1 FXAA,
+// 2 FSR, 3 DLSS. Without the patch (`patch` false) only Off and FXAA, and the upscaler is kept for when it's back.
+enum Antialiasing { kAaOff, kAaFxaa, kAaFsr, kAaDlss };
+int antialiasing(bool fxaa, const PatchSettings& p, bool patch);
+// FSR and DLSS leave FXAA on under them: the fix falls back to the game's own if they can't run.
+void chooseAntialiasing(int choice, bool& fxaa, PatchSettings& p, bool patch);
 
 PatchSettings readPatchSettings(std::string_view iniText);
 

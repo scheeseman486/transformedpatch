@@ -1,4 +1,5 @@
-// Graphics (docs/PLAN.md §6, mockup "Graphics"): settings.xml's display and quality.
+// Graphics (docs/PLAN.md §6, mockup "Graphics"): settings.xml's display and quality, and the
+// patch's FSR and DLSS in place of the game's anti-aliasing.
 
 #include "ui/screens.h"
 #include "ui/widgets.h"
@@ -6,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <span>
+#include <string_view>
 
 namespace tl::ui {
 
@@ -30,6 +33,73 @@ const Adapter* findAdapter(const AppState& st, const Guid& id) {
     return st.adapters.empty() ? nullptr : &st.adapters.front();
 }
 
+bool containsNoCase(std::string_view s, std::string_view part) {
+    const auto low = [](char ch) { return ch >= 'A' && ch <= 'Z' ? static_cast<char>(ch + 32) : ch; };
+    return std::search(s.begin(), s.end(), part.begin(), part.end(), [&](char x, char y) { return low(x) == low(y); }) != s.end();
+}
+
+// Anti-aliasing: the game's own FXAA, or with the patch FSR or DLSS in its place (docs/TEMPORAL.md).
+// DLSS needs an Nvidia RTX card, and Nvidia's file, which the patch doesn't include: the player
+// puts their own in the upscalers folder. Returns the y below the rows.
+float antialiasingRows(Ctx& c, float x, float y, float w) {
+    AppState& st = c.st;
+    Profile& prof = *st.profile;
+    GameSettings& s = prof.settings;
+    PatchSettings& p = prof.patch;
+    const UpscalerFiles& f = st.upscalers;
+    const bool patch = prof.patchActive();
+    // Any card the game could use. Until they're known, DLSS isn't held back.
+    const bool rtx = !st.adaptersReady || st.adapters.empty() ||
+                     std::any_of(st.adapters.begin(), st.adapters.end(), [](const Adapter& a) { return containsNoCase(a.name, "RTX"); });
+    const bool fsr = f.helper && f.fsr, dlss = f.helper && f.dlss && rtx;
+
+    static const char* const kNames[] = {"Off", "FXAA", "FSR", "DLSS"};
+    const int cur = antialiasing(s.antialias, p, patch);
+    const int sel = optionRow(c, makeId("Anti-aliasing"), {x, y, w, 60}, "Anti-aliasing",
+                              std::span<const char* const>(kNames, patch ? 4 : 2), cur, 14, (fsr ? 0u : 4u) | (dlss ? 0u : 8u));
+    if (sel != cur) chooseAntialiasing(sel, s.antialias, p, patch);
+    y += 70;
+    const auto note = [&](std::string_view text) {
+        c.p.text(Font::Medium, 15, x + 4, y - 2, col::Muted, text, 0, 20);
+        y += 28;
+    };
+    if (!patch) {
+        note("FSR and DLSS need the patch");
+        return y;
+    }
+    if (!f.helper) {
+        note("FSR and DLSS need TransformedUpscaler.exe in upscalers\\");
+        return y;
+    }
+    if (!rtx) {
+        note("DLSS needs an Nvidia RTX card");
+    } else if (!f.dlss) {
+        if (actionRow(c, makeId("dlssfolder"), {x, y, w, 60}, "Nvidia DLSS", "Open folder"))
+            st.requestOpenFolder = 3;
+        y += 70;
+        note("Not included with the patch. Put Nvidia's nvngx_dlss.dll in upscalers\\");
+    }
+    if (!f.fsr)
+        note("FSR's files are missing from upscalers\\");
+    if (p.upscaler == 2 && dlss) {
+        // Measured at 1920 x 1080 on an RTX 3090: L +4.4 ms, K +1.1 (docs/TEMPORAL.md).
+        static const char* const kPresets[] = {"L", "M", "K", "J", "Auto"};
+        static const int kValues[] = {12, 13, 11, 10, 0};
+        static const char* const kNotes[] = {"Recommended. Keeps fast roads sharp, costs the most", "Close to L, a little lighter",
+                                             "Light, but blurs road rushing at the camera",
+                                             "Older and light. Blurs road rushing at the camera",
+                                             "Nvidia's choice, K for now: blurs road rushing at the camera"};
+        const int at = static_cast<int>(std::find(kValues, kValues + 5, p.dlssPreset) - kValues);
+        const int was = at < 5 ? at : 0;
+        const int now = optionRow(c, makeId("dlsspreset"), {x, y, w, 60}, "DLSS preset", kPresets, was, 14);
+        if (now != was)
+            p.dlssPreset = kValues[now];
+        y += 70;
+        note(kNotes[now]);
+    }
+    return y;
+}
+
 } // namespace
 
 void drawGraphics(Ctx& c) {
@@ -37,6 +107,7 @@ void drawGraphics(Ctx& c) {
     Profile& prof = *st.profile;
     GameSettings& s = prof.settings;
     const GameSettings before = s;
+    const PatchSettings patchBefore = prof.patch;
     const Viewport& v = c.v;
 
     if (pageHeader(c, "GRAPHICS", true) || c.ui.input().back)
@@ -129,25 +200,27 @@ void drawGraphics(Ctx& c) {
         *l.value = optionRow(c, makeId(l.label), {x, y, w, 60}, l.label, kLevels, std::clamp(*l.value, 0, 2), 14);
         y += 70;
     }
-    struct Toggle {
-        const char* label;
-        bool* value;
-    } toggles[] = {{"Ambient occlusion", &s.ambientOcclusion}, {"Anti-aliasing", &s.antialias},
-                   {"Motion blur", &s.motionBlur}, {"Screen splash", &s.screenSplash}};
-    for (const Toggle& t : toggles) {
-        if (t.value == &s.motionBlur && prof.patchActive() && prof.patch.hdr) {
-            lockedRow(c, {x, y, w, 60}, t.label, "Off with HDR");
-            y += 70;
-            continue;
-        }
-        *t.value = switchRow(c, makeId(t.label), {x, y, w, 60}, t.label, *t.value);
-        y += 70;
+    s.ambientOcclusion = switchRow(c, makeId("Ambient occlusion"), {x, y, w, 60}, "Ambient occlusion", s.ambientOcclusion);
+    y += 70;
+    y = antialiasingRows(c, x, y, w);
+    {
+        // The patch never draws the game's motion blur with these (docs/RENDERING.md §4).
+        const PatchSettings& p = prof.patch;
+        if (prof.patchActive() && (p.hdr || p.upscaler))
+            lockedRow(c, {x, y, w, 60}, "Motion blur",
+                      p.hdr ? "Off with HDR" : p.upscaler == 1 ? "Off with FSR" : p.upscaler == 2 ? "Off with DLSS" : "Off");
+        else
+            s.motionBlur = switchRow(c, makeId("Motion blur"), {x, y, w, 60}, "Motion blur", s.motionBlur);
     }
+    y += 70;
+    s.screenSplash = switchRow(c, makeId("Screen splash"), {x, y, w, 60}, "Screen splash", s.screenSplash);
 
     if (!(s == before)) {
         s.preset = matchPreset(s);
         prof.settingsDirty = true;
     }
+    if (!(prof.patch == patchBefore))
+        prof.patchDirty = true;
 
     static const Hint kHints[] = {{Btn::Dpad, "Navigate"}, {Btn::South, "Change"},   {Btn::East, "Back"},
                                   {Btn::North, "Recommended"}, {Btn::LB, "Pages", true, Btn::RB}, {Btn::Menu, "Launch"}};

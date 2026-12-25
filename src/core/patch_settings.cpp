@@ -59,11 +59,18 @@ Spot locate(std::string_view text, std::string_view section, std::string_view ke
     return spot;
 }
 
-std::optional<float> number(std::string_view text, std::string_view section, std::string_view key) {
+std::optional<std::string_view> value(std::string_view text, std::string_view section, std::string_view key) {
     const Spot spot = locate(text, section, key);
     if (!spot.value)
         return std::nullopt;
-    const std::string_view v = text.substr(spot.value->first, spot.value->second);
+    return text.substr(spot.value->first, spot.value->second);
+}
+
+std::optional<float> number(std::string_view text, std::string_view section, std::string_view key) {
+    const auto found = value(text, section, key);
+    if (!found)
+        return std::nullopt;
+    const std::string_view v = *found;
     float f = 0;
     if (std::from_chars(v.data(), v.data() + v.size(), f).ec != std::errc())
         return std::nullopt;
@@ -77,6 +84,40 @@ std::string shortNumber(float v) {
 }
 
 } // namespace
+
+int dlssPresetFromName(std::string_view name) {
+    name = trim(name);
+    if (same(name, "Auto"))
+        return 0;
+    if (name.size() == 1) {
+        const char c = static_cast<char>(name[0] & ~0x20);  // upper case
+        if (c >= 'J' && c <= 'M')
+            return 10 + (c - 'J');
+    }
+    return -1;
+}
+
+std::string_view dlssPresetName(int preset) {
+    static const char* const kLetters[] = {"J", "K", "L", "M"};
+    return preset >= 10 && preset <= 13 ? kLetters[preset - 10] : "Auto";
+}
+
+int antialiasing(bool fxaa, const PatchSettings& p, bool patch) {
+    if (patch && p.upscaler == 1) return kAaFsr;
+    if (patch && p.upscaler == 2) return kAaDlss;
+    return fxaa ? kAaFxaa : kAaOff;
+}
+
+void chooseAntialiasing(int choice, bool& fxaa, PatchSettings& p, bool patch) {
+    if (choice == kAaFsr || choice == kAaDlss) {
+        if (!patch) return;
+        p.upscaler = choice == kAaFsr ? 1 : 2;
+        fxaa = true;
+        return;
+    }
+    fxaa = choice == kAaFxaa;
+    if (patch) p.upscaler = 0;
+}
 
 std::string setIniValue(std::string_view text, std::string_view section, std::string_view key, std::string_view value) {
     std::string out(text);
@@ -127,6 +168,9 @@ PatchSettings readPatchSettings(std::string_view text) {
     flag("Graphics", "SplitScreenHighDetail", s.splitScreenDetail);
     whole("Graphics", "SplitScreenLayout", s.splitScreenLayout, 0, 1);
     flag("Graphics", "FixTrackDecals", s.fixTrackDecals);
+    whole("Graphics", "Upscaler", s.upscaler, 0, 3);
+    if (const auto v = value(text, "Graphics", "DlssPreset"); v && dlssPresetFromName(*v) >= 0)
+        s.dlssPreset = dlssPresetFromName(*v);  // anything else: L, as the patch does
     return s;
 }
 
@@ -153,6 +197,9 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     put("Graphics", "SplitScreenHighDetail", n(was.splitScreenDetail), n(now.splitScreenDetail));
     put("Graphics", "SplitScreenLayout", n(was.splitScreenLayout), n(now.splitScreenLayout));
     put("Graphics", "FixTrackDecals", n(was.fixTrackDecals), n(now.fixTrackDecals));
+    put("Graphics", "Upscaler", n(was.upscaler), n(now.upscaler));
+    if (was.dlssPreset != now.dlssPreset)
+        out = setIniValue(out, "Graphics", "DlssPreset", dlssPresetName(now.dlssPreset));
     return out;
 }
 

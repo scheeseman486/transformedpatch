@@ -443,6 +443,22 @@ bool jumped(const helper::Job& now, const helper::Job& last) {
 
 } // namespace
 
+const char* missing(const wchar_t* folder, Method antialiasing, Method generation) {
+    const auto lacks = [&](const wchar_t* name) {
+        wchar_t path[MAX_PATH + 64];
+        _snwprintf(path, MAX_PATH + 64, L"%ls\\%ls", folder, name);
+        return GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES;
+    };
+    if (antialiasing == Method::None && generation == Method::None) return nullptr;
+    if (lacks(L"TransformedUpscaler.exe")) return "TransformedUpscaler.exe isn't in upscalers";
+    if ((antialiasing == Method::Fsr || generation == Method::Fsr) && lacks(L"amd_fidelityfx_loader_vk.dll")) return "amd_fidelityfx_loader_vk.dll isn't in upscalers";
+    if (antialiasing == Method::Fsr && lacks(L"amd_fidelityfx_upscaler_vk.dll")) return "amd_fidelityfx_upscaler_vk.dll isn't in upscalers";
+    if (generation == Method::Fsr && lacks(L"amd_fidelityfx_framegeneration_vk.dll")) return "amd_fidelityfx_framegeneration_vk.dll isn't in upscalers";
+    if (antialiasing == Method::Dlss && lacks(L"nvngx_dlss.dll")) return "nvngx_dlss.dll isn't in upscalers";
+    if (generation == Method::Dlss && lacks(L"nvngx_dlssg.dll")) return "nvngx_dlssg.dll isn't in upscalers";
+    return nullptr;
+}
+
 void install(const wchar_t* folder, frame::Log log) {
     wcsncpy(g_folder, folder, MAX_PATH - 1);
     g_log = log;
@@ -461,6 +477,7 @@ void debugPicture(bool on) { g_debug = on; }
 Method wanted() { return g_want; }
 bool active() { return g_want != Method::None || g_wantBetween != Method::None; }
 bool ready() { return g_link && !g_link->lost && g_link->s && __atomic_load_n(&g_link->s->state, __ATOMIC_ACQUIRE) == helper::State::Ready; }
+bool gaveUp() { return g_gaveUp; }
 bool generates() { return g_wantBetween != Method::None && ready() && g_lastScenes == 1; }
 
 void update(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o) {
@@ -477,6 +494,12 @@ void update(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o) {
             l.told = true;
             g_log("upscaler: %s is ready", l.s->name);
             if (g_wantBetween != Method::None && !l.s->generates) g_log("frame generation: this graphics card can't run it");
+            if (g_want != Method::None && !l.s->upscales) { // else the game's FXAA would be off with nothing in its place
+                g_log("upscaler: this graphics card can't run %s's anti-aliasing", l.s->name);
+                g_gaveUp = true;
+                stop();
+                return;
+            }
         }
         const bool failed = state == helper::State::Failed;
         if (failed || l.lost) {
@@ -595,6 +618,9 @@ void release() {
 #else // built without the vendors' SDKs
 
 namespace upscale {
+const char* missing(const wchar_t*, Method antialiasing, Method generation) {
+    return antialiasing == Method::None && generation == Method::None ? nullptr : "this build has neither FSR nor DLSS";
+}
 void install(const wchar_t*, frame::Log) {}
 void want(Method, Method) {}
 void preset(int) {}
@@ -604,6 +630,7 @@ bool active() { return false; }
 void update(IDirect3DDevice9*, UINT, UINT, const Output&) {}
 bool between(IDirect3DDevice9*, IDirect3DTexture9*, IDirect3DTexture9*, IDirect3DTexture9*) { return false; }
 bool ready() { return false; }
+bool gaveUp() { return false; }
 bool generates() { return false; }
 bool run(IDirect3DDevice9*, const Frame&) { return false; }
 void occlusion(IDirect3DDevice9*, const Frame&, const contact::Quad&, bool) {}
