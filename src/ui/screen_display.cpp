@@ -167,12 +167,11 @@ void antialiasingSection(Ctx& c, float x, float y, float w) {
     }
     if (aa == kAaDlss && dlss) {
         // Measured on an RTX 3090 (docs/TEMPORAL.md).
-        static const char* const kPresets[] = {"L", "M", "K", "J", "Auto"};
-        static const int kValues[] = {12, 13, 11, 10, 0};
-        static const char* const kNotes[] = {"Recommended. Keeps fast roads sharp, costs the most", "Close to L, a little lighter",
-                                             "Light, but blurs road rushing at the camera",
-                                             "Older and light. Blurs road rushing at the camera",
-                                             "Nvidia's choice, K for now: blurs road rushing at the camera"};
+        static const char* const kPresets[] = {"K", "L", "M", "J", "Auto"};
+        static const int kValues[] = {11, 12, 13, 10, 0};
+        static const char* const kNotes[] = {"Recommended. Light, a little soft on fast roads", "Sharper on fast roads, costs far more",
+                                             "Close to L, a little lighter", "Older and light. Soft on fast roads",
+                                             "Nvidia's choice, K for now"};
         const int at = static_cast<int>(std::find(kValues, kValues + 5, p.dlssPreset) - kValues);
         const int cur = at < 5 ? at : 0;
         const int now = optionRow(c, makeId("dlsspreset"), {x, y, w, 60}, "DLSS preset", kPresets, cur, 14);

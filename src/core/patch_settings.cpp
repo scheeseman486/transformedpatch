@@ -192,7 +192,7 @@ PatchSettings readPatchSettings(std::string_view text) {
     flag("Graphics", "FixTrackDecals", s.fixTrackDecals);
     whole("Graphics", "Upscaler", s.upscaler, 0, 3);
     if (const auto v = value(text, "Graphics", "DlssPreset"); v && dlssPresetFromName(*v) >= 0)
-        s.dlssPreset = dlssPresetFromName(*v);  // anything else: L, as the patch does
+        s.dlssPreset = dlssPresetFromName(*v);  // anything else: K, as the patch does
     if (const auto v = value(text, "Graphics", "Upscaling"))
         s.upscaling = std::max(upscalingFromName(*v), 0);
     return s;

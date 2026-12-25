@@ -26,7 +26,7 @@ struct PatchSettings {
     bool hdr = false;  // its brightness levels are set in the game
     bool buttonIcons = true;  // the game's prompts follow Player 1's pad; off: always Xbox
     int upscaler = 0;    // anti-aliasing in place of the game's FXAA: 0 none, 1 FSR, 2 DLSS (3: a copy, for tests)
-    int dlssPreset = 12;  // DLSS's model, as its library counts them: see dlssPresetFromName. 12 is L
+    int dlssPreset = 11;  // DLSS's model, as its library counts them: see dlssPresetFromName. 11 is K
     int upscaling = 0;    // how much smaller than the screen FSR and DLSS get the scene: see upscalingFromName
 
     friend bool operator==(const PatchSettings&, const PatchSettings&) = default;
@@ -35,7 +35,7 @@ struct PatchSettings {
 // [Graphics] DlssPreset: one of DLSS's models by its letter, J, K, L or M (10 to 13, as its library counts
 // them), or Auto (0) for Nvidia's own choice. Any case. -1 for anything else.
 int dlssPresetFromName(std::string_view name);
-std::string_view dlssPresetName(int preset);  // "L", or "Auto"
+std::string_view dlssPresetName(int preset);  // "K", or "Auto"
 
 // [Graphics] Upscaling: Off (0), Quality (1), Balanced (2) or Performance (3). Any case. -1 for anything else.
 int upscalingFromName(std::string_view name);

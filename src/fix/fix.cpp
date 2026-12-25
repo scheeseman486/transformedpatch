@@ -77,8 +77,8 @@ float iniFloat(const wchar_t* s, const wchar_t* k, float d) {
 }
 int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-// [Graphics] DlssPreset, read as the launcher reads it (core/patch_settings). L unless set: K, Nvidia's choice
-// for DLAA, blurs a road that rushes towards the camera.
+// [Graphics] DlssPreset, read as the launcher reads it (core/patch_settings). K unless set: L is sharper on a road that
+// rushes towards the camera, but costs about as much as supersampling.
 int dlssPreset() {
     wchar_t b[16];
     GetPrivateProfileStringW(L"Graphics", L"DlssPreset", L"", b, 16, g_ini);
@@ -86,7 +86,7 @@ int dlssPreset() {
     for (int i = 0; i < 16; ++i) s[i] = b[i] < 128 ? char(b[i]) : '?';
     const int preset = s[0] ? tl::dlssPresetFromName(s) : tl::PatchSettings{}.dlssPreset;
     if (preset >= 0) return preset;
-    logf("DlssPreset=%s isn't J, K, L, M or Auto: using L", s);
+    logf("DlssPreset=%s isn't J, K, L, M or Auto: using K", s);
     return tl::PatchSettings{}.dlssPreset;
 }
 
