@@ -1,5 +1,6 @@
 #include "app/profile.h"
 
+#include "app/fix_install.h"
 #include "platform/language.h"
 #include "platform/log.h"
 #include "platform/win.h"
@@ -22,7 +23,7 @@ Profile loadProfile(const Paths& paths) {
     } else if (!text.empty()) {
         log::write("settings.xml unreadable; using defaults");
     }
-    p.patchInstalled = win::fileExists(paths.patchPlugin()) && win::fileExists(paths.patchLoader());
+    p.patchInstalled = fix::fixStatus(paths.gameDir).installed;
     if (p.patchInstalled && win::readFile(paths.patchIni(), text))
         p.patch = readPatchSettings(text);
     p.patchSaved = p.patch;

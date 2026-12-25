@@ -1311,6 +1311,8 @@ void App::launch() {
     LaunchRequest req;
     req.gameArgs = opts_.gameArgs;
     req.controllersXml = controllersXmlFor(st_.pads, prof_);
+    for (const racers::Who who : {racers::Who::AvatarMii, racers::Who::Miku})
+        req.racersOn = req.racersOn || racers::racerStatus(prof_.paths.gameDir, who).enabled;
     const auto players = static_cast<unsigned>(
         std::count_if(st_.pads.begin(), st_.pads.end(), [](const PadView& p) { return p.device >= 0; }));
     if (players == 0 && prof_.prefs.keyboardFallback)

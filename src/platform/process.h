@@ -10,9 +10,12 @@ namespace tl {
 
 // Starts the game with its folder as the working directory and returns at once: the
 // launcher never waits for it (docs/PLAN.md §3). `env` is added to the inherited
-// environment. On failure, `error` says why.
+// environment. A non-empty `listedDll` (a path relative to the game folder) is added to the
+// game's import list in its memory before it runs, so Windows' loader loads it with the
+// game's own DLLs; the exe on disk is never changed. On failure, `error` says why.
 bool startGame(const Paths& paths, const std::vector<std::wstring>& args,
-               const std::vector<std::pair<std::wstring, std::wstring>>& env, std::string& error);
+               const std::vector<std::pair<std::wstring, std::wstring>>& env, const std::wstring& listedDll,
+               std::string& error);
 
 // After the launcher's window is gone: waits up to `ms` for the game started above and
 // logs whether it's still running. A game that quits that soon gets its exit code in the

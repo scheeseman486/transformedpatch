@@ -5,6 +5,8 @@
 namespace tl {
 
 inline constexpr const wchar_t* kGameExeName = L"ASN_App_PcDx9_Final.exe";
+// The patch's loader, relative to the game folder. The launcher adds it to the game's import list at launch.
+inline constexpr const wchar_t* kPatchLoader = L"TransformedPatch\\TransformedPatch.dll";
 
 struct Paths {
     std::wstring exeDir;   // where Launcher.exe is
@@ -15,7 +17,7 @@ struct Paths {
     // The runtime patch (Transformed Fix), if it's installed.
     std::wstring patchIni() const { return gameDir + L"\\TransformedFix.ini"; }
     std::wstring patchPlugin() const { return gameDir + L"\\TransformedFix.asi"; }
-    std::wstring patchLoader() const { return gameDir + L"\\d3d9.dll"; }
+    std::wstring patchLoader() const { return gameDir + L"\\" + kPatchLoader; }
     std::wstring settingsXml() const { return sartDir + L"\\settings.xml"; }
     std::wstring controllersXml() const { return sartDir + L"\\controllers.xml"; }
     std::wstring launcherIni() const { return sartDir + L"\\launcher.ini"; }

@@ -11,6 +11,9 @@ struct LaunchRequest {
     std::vector<std::wstring> gameArgs;  // passed through from the launcher's command line
     // controllers.xml text to write, or empty to leave the file alone.
     std::string controllersXml;
+    // Extra racers are on in the game's racer table. Without the patch, the game would list them
+    // with no grid plugin to show them, so it isn't started unpatched then.
+    bool racersOn = false;
 };
 
 // Writes the configs, then starts the game (docs/PLAN.md §3, launch/). The caller exits

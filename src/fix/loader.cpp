@@ -1,5 +1,10 @@
-// d3d9.dll: chains to DXVK (or the system Direct3D 9) and loads every *.asi beside the game.
-// Proton already prefers a d3d9.dll in the game folder, so no launch options are needed there.
+// The patch's loader. It loads every *.asi beside the game, and is used one of two ways:
+// - As TransformedPatch\TransformedPatch.dll (the launcher's way): the launcher starts the game suspended and adds
+//   this file to the game's import list, in memory. Loaded that way, it first puts the exe's import directory back
+//   as it is on disk, and on Windows points the game's Direct3D 9 imports at the bundled DXVK. A game started
+//   without the launcher's step loads nothing of ours.
+// - As d3d9.dll beside the game (older installs): it chains to DXVK or the system Direct3D 9. Proton already
+//   prefers a d3d9.dll in the game folder, so no launch options are needed there.
 #include <windows.h>
 #include <wchar.h>
 
@@ -15,12 +20,17 @@ void gameFolder(wchar_t* out) {
     if (wchar_t* s = wcsrchr(out, L'\\')) s[1] = 0;
 }
 
+bool patchOn() {
+    wchar_t path[MAX_PATH * 2];
+    gameFolder(path);
+    wcscat(path, L"TransformedFix.ini");
+    return GetPrivateProfileIntW(L"Patch", L"Enabled", 1, path) != 0;
+}
+
 BOOL CALLBACK loadReal(PINIT_ONCE, PVOID, PVOID*) {
     wchar_t path[MAX_PATH * 2];
     // Proton brings its own DXVK. On Windows use the bundled one, unless the patch is switched off.
-    gameFolder(path);
-    wcscat(path, L"TransformedFix.ini");
-    if (!isWine() && GetPrivateProfileIntW(L"Patch", L"Enabled", 1, path)) {
+    if (!isWine() && patchOn()) {
         gameFolder(path);
         wcscat(path, L"dxvk\\d3d9.dll");
         g_real = LoadLibraryW(path);
@@ -36,6 +46,67 @@ BOOL CALLBACK loadReal(PINIT_ONCE, PVOID, PVOID*) {
 FARPROC real(const char* name) {
     InitOnceExecuteOnce(&g_once, loadReal, nullptr, nullptr);
     return g_real ? GetProcAddress(g_real, name) : nullptr;
+}
+
+IMAGE_NT_HEADERS32* headersOf(BYTE* image) {
+    return reinterpret_cast<IMAGE_NT_HEADERS32*>(image + reinterpret_cast<IMAGE_DOS_HEADER*>(image)->e_lfanew);
+}
+
+// The launcher pointed the exe's import directory at a copy with this DLL added. Put the file's own entries back,
+// so the headers in memory match the file again before any of the game's code runs.
+void restoreImportDirectory() {
+    wchar_t path[MAX_PATH * 2];
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    static BYTE disk[4096];
+    DWORD got = 0;
+    const BOOL read = ReadFile(f, disk, sizeof disk, &got, nullptr);
+    CloseHandle(f);
+    const LONG at = reinterpret_cast<IMAGE_DOS_HEADER*>(disk)->e_lfanew;
+    if (!read || got != sizeof disk || at < 0 || at > LONG(sizeof disk - sizeof(IMAGE_NT_HEADERS32))) return;
+    IMAGE_DATA_DIRECTORY* from = headersOf(disk)->OptionalHeader.DataDirectory;
+    IMAGE_DATA_DIRECTORY* to = headersOf(reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr)))->OptionalHeader.DataDirectory;
+    DWORD old;
+    if (!VirtualProtect(to, sizeof(IMAGE_DATA_DIRECTORY) * IMAGE_NUMBEROF_DIRECTORY_ENTRIES, PAGE_READWRITE, &old)) return;
+    to[IMAGE_DIRECTORY_ENTRY_IMPORT] = from[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    to[IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT] = from[IMAGE_DIRECTORY_ENTRY_BOUND_IMPORT];
+    VirtualProtect(to, sizeof(IMAGE_DATA_DIRECTORY) * IMAGE_NUMBEROF_DIRECTORY_ENTRIES, old, &old);
+}
+
+// On Windows, the game's Direct3D 9 imports go to the bundled DXVK, unless the patch is switched off. Under Proton
+// the system's d3d9.dll already is DXVK. Runs before the patch, which hooks Direct3DCreate9 through the same slots.
+void useBundledDxvk() {
+    if (isWine() || !patchOn()) return;
+    wchar_t path[MAX_PATH * 2];
+    gameFolder(path);
+    wcscat(path, L"dxvk\\d3d9.dll");
+    HMODULE dxvk = LoadLibraryW(path);
+    if (!dxvk) return;
+    auto* exe = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
+    const IMAGE_DATA_DIRECTORY dir = headersOf(exe)->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    for (auto* d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(exe + dir.VirtualAddress); d->Name; ++d) {
+        if (lstrcmpiA(reinterpret_cast<char*>(exe + d->Name), "d3d9.dll") || !d->OriginalFirstThunk) continue;
+        auto* name = reinterpret_cast<IMAGE_THUNK_DATA32*>(exe + d->OriginalFirstThunk);
+        auto* slot = reinterpret_cast<IMAGE_THUNK_DATA32*>(exe + d->FirstThunk);
+        for (; name->u1.AddressOfData; ++name, ++slot) {
+            if (IMAGE_SNAP_BY_ORDINAL32(name->u1.Ordinal)) continue;
+            const auto* by = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(exe + name->u1.AddressOfData);
+            FARPROC to = GetProcAddress(dxvk, reinterpret_cast<const char*>(by->Name));
+            DWORD old;
+            if (!to || !VirtualProtect(&slot->u1.Function, sizeof(DWORD), PAGE_READWRITE, &old)) continue;
+            slot->u1.Function = reinterpret_cast<DWORD>(to);
+            VirtualProtect(&slot->u1.Function, sizeof(DWORD), old, &old);
+        }
+    }
+}
+
+// Loaded through the launcher's import entry rather than as the game's d3d9.dll.
+bool listedByLauncher(HINSTANCE self) {
+    wchar_t path[MAX_PATH * 2];
+    GetModuleFileNameW(self, path, MAX_PATH);
+    const wchar_t* name = wcsrchr(path, L'\\');
+    return _wcsicmp(name ? name + 1 : path, L"d3d9.dll") != 0;
 }
 
 void loadPlugins() {
@@ -79,6 +150,10 @@ FORWARD(void*, Direct3DShaderValidatorCreate9, (), (), nullptr)
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(inst);
+        if (listedByLauncher(inst)) {
+            restoreImportDirectory();
+            useBundledDxvk();
+        }
         loadPlugins();
     }
     return TRUE;
