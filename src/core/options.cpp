@@ -46,6 +46,10 @@ Options parseOptions(std::span<const std::wstring> args) {
             o.command = Command::Default;
         } else if (equalsNoCase(a, L"--launch")) {
             o.command = Command::Launch;
+            o.unpatched = false;
+        } else if (equalsNoCase(a, L"--launch-unpatched")) {
+            o.command = Command::Launch;
+            o.unpatched = true;
         } else if (equalsNoCase(a, L"--licenses") || equalsNoCase(a, L"--licences")) {
             o.command = Command::Licenses;
         } else if (equalsNoCase(a, L"--version")) {

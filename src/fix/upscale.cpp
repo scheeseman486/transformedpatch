@@ -2,6 +2,7 @@
 #ifdef TP_UPSCALERS
 
 #include "motion.h"
+#include "scaled.h"
 #include "shaders.h"
 #include "upscaler/link.h"
 #include "upscaler/vk.h"
@@ -9,6 +10,7 @@
 #include <algorithm>
 #include <math.h>
 #include <string.h>
+#include <utility>
 
 namespace upscale {
 
@@ -50,6 +52,7 @@ struct Link {
     VkCommandPool pool;
     VkCommandBuffer in[kAtOnce], out[kAtOnce];
     uint64_t job;
+    struct { uint64_t job; IDirect3DTexture9* pictures[helper::kSlots + 1]; } held[kAtOnce]; // the game's and the fix's that a job copies
     DWORD frames[helper::kViews]; // when a view was last done, by the count below
     SRWLOCK lock; // for `lost` and the asking
     bool lost, quit, told;
@@ -65,6 +68,34 @@ uint64_t reached(const Link& l) {
     uint64_t v = 0;
     l.d.vkGetSemaphoreCounterValue(l.d.device, l.order, &v);
     return v;
+}
+
+// DXVK doesn't know of our copies. A picture freed before the card has made them would take its memory away under them, so
+// each job holds its own until then.
+void hold(Link& l, uint64_t job, IDirect3DTexture9* t) {
+    auto& h = l.held[job % kAtOnce];
+    h.job = job;
+    for (auto*& p : h.pictures)
+        if (t && !p) {
+            (p = t)->AddRef();
+            return;
+        }
+}
+void letGo(Link& l, uint64_t done) { // of the jobs up to this one
+    for (auto& h : l.held)
+        if (h.job && h.job <= done) {
+            for (auto*& p : h.pictures) frame::drop(p);
+            h.job = 0;
+        }
+}
+// Until the card is done with all it was given, or two seconds: then it's lost.
+void waitForAll(Link& l) {
+    if (l.job) {
+        const uint64_t last = helper::taken(l.job);
+        const VkSemaphoreWaitInfo w = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, 0, 1, &l.order, &last};
+        l.d.vkWaitSemaphores(l.d.device, &w, 2'000'000'000);
+    }
+    letGo(l, l.job);
 }
 
 // The card waits for the helper at every job, so should the helper end or hang, someone has to say "done" in its place.
@@ -117,7 +148,7 @@ bool wantsDepth() {
     return !((g_want == Method::Fsr || g_want == Method::None) && (g_wantBetween == Method::Fsr || g_wantBetween == Method::None));
 }
 
-bool start(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o) {
+bool start(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Output& o) {
     VulkanDevice* v = nullptr;
     if (FAILED(dev->QueryInterface(kDevice, reinterpret_cast<void**>(&v))) || !v) return failed("needs DXVK");
     Link& l = *(g_link = new Link{});
@@ -141,6 +172,8 @@ bool start(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o) {
     s.generator = vendorOf(g_wantBetween);
     s.w = w;
     s.h = h;
+    s.upW = toW;
+    s.upH = toH;
     s.toW = o.w;
     s.toH = o.h;
     s.hdr = o.hdr;
@@ -158,8 +191,9 @@ bool start(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o) {
         {helper::Colour, VK_FORMAT_R16G16B16A16_SFLOAT, kUse}, {helper::Motion, VK_FORMAT_R16G16_SFLOAT, kUse},
         {helper::Result, VK_FORMAT_R16G16B16A16_SFLOAT, kUse | VK_IMAGE_USAGE_STORAGE_BIT}};
     for (const auto& p : pictures) {
-        if (!r) r = l.d.make(l.pictures[p.slot], p.format, w, h, p.usage, vk::Share::Export, &handles[p.slot]);
-        s.pictures[p.slot] = {0, uint32_t(p.format), w, h, p.usage};
+        const bool up = p.slot == helper::Result;
+        if (!r) r = l.d.make(l.pictures[p.slot], p.format, up ? toW : w, up ? toH : h, p.usage, vk::Share::Export, &handles[p.slot]);
+        s.pictures[p.slot] = {0, uint32_t(p.format), up ? toW : w, up ? toH : h, p.usage};
     }
     for (helper::Slot i : {helper::Screen, helper::Bare, helper::Between}) {
         if (g_wantBetween == Method::None) break;
@@ -220,7 +254,7 @@ bool start(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o) {
     l.watcher = CreateThread(nullptr, 64 << 10, watch, &l, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
-    g_log("upscaler: starting, %ux%u", w, h);
+    g_log("upscaler: starting, %ux%u to %ux%u", w, h, toW, toH);
     return true;
 }
 
@@ -234,11 +268,7 @@ void stop() {
         WaitForSingleObject(l->watcher, 10000);
         CloseHandle(l->watcher);
     }
-    if (l->job) {
-        const uint64_t last = helper::taken(l->job);
-        const VkSemaphoreWaitInfo w = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, 0, 1, &l->order, &last};
-        l->d.vkWaitSemaphores(l->d.device, &w, 2'000'000'000);
-    }
+    waitForAll(*l);
     if (l->process) CloseHandle(l->process);
     if (l->wake) CloseHandle(l->wake);
     if (l->d.vkDestroyImage) {
@@ -262,13 +292,6 @@ struct Theirs { // one of the game's or the fix's pictures, as Vulkan has it
         return SUCCEEDED(r) && image;
     }
 };
-
-void turn(const vk::Device& d, VkCommandBuffer c, VkImage i, VkImageLayout from, VkImageLayout to) {
-    vk::Image t;
-    t.image = i;
-    t.layout = from;
-    d.barrier(c, t, to);
-}
 
 void copy(const vk::Device& d, VkCommandBuffer c, VkImage from, VkImage to, UINT w, UINT h) {
     const VkImageCopy r = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {}, {w, h, 1}};
@@ -315,7 +338,10 @@ bool send(IDirect3DDevice9* dev, Link& l, helper::Job j, std::initializer_list<P
         const uint64_t before = helper::taken(n - kAtOnce);
         const VkSemaphoreWaitInfo wait = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, 0, 1, &l.order, &before};
         l.d.vkWaitSemaphores(l.d.device, &wait, 10'000'000'000);
+        letGo(l, n - kAtOnce);
     }
+    hold(l, n, takes.game);
+    for (const Pair& i : gives) hold(l, n, i.game);
     TIMED(3);
     const VkCommandBuffer in = l.in[n % kAtOnce], out = l.out[n % kAtOnce];
     const VkCommandBufferBeginInfo b = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
@@ -323,7 +349,8 @@ bool send(IDirect3DDevice9* dev, Link& l, helper::Job j, std::initializer_list<P
     constexpr uint32_t kThem = VK_QUEUE_FAMILY_EXTERNAL;
     const auto move = [&](VkCommandBuffer c, VkImage from, VkImage to, helper::Slot slot) {
         const bool screen = slot == helper::Screen || slot == helper::Bare || slot == helper::Between;
-        const uint32_t w = screen ? j.toW : j.w, h = screen ? j.toH : j.h;
+        const bool up = screen || slot == helper::Result;
+        const uint32_t w = up ? j.toW : j.w, h = up ? j.toH : j.h;
         if (!screen) return copy(l.d, c, from, to, w, h);
         const VkOffset3D corner = {int32_t(w), int32_t(h), 1}; // finished pictures have their channels in another order: a blit sorts that out
         const VkImageBlit r = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{}, corner}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{}, corner}};
@@ -332,35 +359,45 @@ bool send(IDirect3DDevice9* dev, Link& l, helper::Job j, std::initializer_list<P
 
     l.d.vkBeginCommandBuffer(in, &b);
     TIMED_CARD(in, 0);
+    vk::Image& result = l.pictures[takes.slot];
+    vk::Barriers before, after;
+    if (result.layout != kShared) l.d.barrier(in, result, kShared); // unknown until it was used once
+    after.add(result, kShared, l.d.family, kThem);
     count = 0;
     for (const Pair& i : gives) {
         vk::Image& to = l.pictures[i.slot];
         const Theirs& from = theirs[count++];
         if (!i.game) continue;
         to.layout = VK_IMAGE_LAYOUT_UNDEFINED; // all of it is written anew, so there's nothing to take back
-        l.d.barrier(in, to, kTo);
-        if (found) {
-            turn(l.d, in, from.image, from.layout, kFrom);
-            move(in, from.image, to.image, i.slot);
-            turn(l.d, in, from.image, kFrom, from.layout);
-        }
-        l.d.barrier(in, to, kShared, l.d.family, kThem);
+        before.add(to, kTo);
+        after.add(to, kShared, l.d.family, kThem);
+        if (!found) continue;
+        before.add(from.image, from.layout, kFrom);
+        after.add(from.image, kFrom, from.layout);
     }
-    vk::Image& result = l.pictures[takes.slot]; // its layout is unknown until it was used once
-    if (result.layout != kShared) l.d.barrier(in, result, kShared);
-    l.d.barrier(in, result, kShared, l.d.family, kThem);
+    l.d.barriers(in, before);
+    count = 0;
+    for (const Pair& i : gives) {
+        const Theirs& from = theirs[count++];
+        if (i.game && found) move(in, from.image, l.pictures[i.slot].image, i.slot);
+    }
+    l.d.barriers(in, after);
     TIMED_CARD(in, 1);
     l.d.vkEndCommandBuffer(in);
 
     l.d.vkBeginCommandBuffer(out, &b);
-    l.d.barrier(out, result, kFrom, kThem, l.d.family);
-    TIMED_CARD(out, 2);
+    TIMED_CARD(out, 4);
+    vk::Barriers start, end;
+    start.add(result, kFrom, kThem, l.d.family);
+    end.add(result, kShared);
     if (found) {
-        turn(l.d, out, back.image, back.layout, kTo);
-        move(out, result.image, back.image, takes.slot);
-        turn(l.d, out, back.image, kTo, back.layout);
+        start.add(back.image, back.layout, kTo);
+        end.add(back.image, kTo, back.layout);
     }
-    l.d.barrier(out, result, kShared);
+    l.d.barriers(out, start);
+    TIMED_CARD(out, 2);
+    if (found) move(out, result.image, back.image, takes.slot);
+    l.d.barriers(out, end);
     TIMED_CARD(out, 3);
     l.d.vkEndCommandBuffer(out);
 
@@ -381,6 +418,7 @@ helper::Job g_scene;    // the last one drawn, for the picture in between
 int g_scenes;           // drawn since the last Present. More than one: split-screen
 int g_lastScenes;       // of those, in the last frame that could have had a picture in between
 IDirect3DTexture9* g_sceneMotion; // its motion, only good in the same frame
+bool g_smooth;          // this view's antialiased picture is to be kept for it too
 bool g_between;         // the last frame had a picture in between, so there's something to go on from
 
 Camera g_lastCameras[helper::kViews];
@@ -403,7 +441,7 @@ ToLast toLast(const Frame& f, const float* back = nullptr) {
         gone[i] = dot(m, now.at) + m[3] - old.at[i];
     }
     const float* const axes[3] = {old.right, old.up, old.ahead};
-    const float by[3] = {1 / oldSide, 1 / oldUp, 1}, jitter[2] = {f.jitterX * 2 / f.w, f.jitterY * -2 / f.h};
+    const float by[3] = {1 / oldSide, 1 / oldUp, 1}, jitter[2] = {f.shift.x, f.shift.y};
     float r[3][4];
     for (int i = 0; i < 3; i++) {
         r[i][0] = dot(right, axes[i]) * side * by[i];
@@ -480,7 +518,7 @@ bool ready() { return g_link && !g_link->lost && g_link->s && __atomic_load_n(&g
 bool gaveUp() { return g_gaveUp; }
 bool generates() { return g_wantBetween != Method::None && ready() && g_lastScenes == 1; }
 
-void update(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o) {
+void update(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Output& o) {
     g_frame++;
     ULONGLONG now;
     GetSystemTimePreciseAsFileTime(reinterpret_cast<FILETIME*>(&now));
@@ -501,6 +539,7 @@ void update(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o) {
                 return;
             }
         }
+        letGo(l, reached(l) / 3);
         const bool failed = state == helper::State::Failed;
         if (failed || l.lost) {
             DWORD code = 0;
@@ -510,11 +549,11 @@ void update(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o) {
             stop();
             return;
         }
-        if (l.s->w == w && l.s->h == h && l.s->toW == o.w && l.s->toH == o.h && !l.s->hdr == !o.hdr) return;
+        if (l.s->w == w && l.s->h == h && l.s->upW == toW && l.s->upH == toH && l.s->toW == o.w && l.s->toH == o.h && !l.s->hdr == !o.hdr) return;
         stop();
     }
     if (!w || !h) return;
-    if (!start(dev, w, h, o)) {
+    if (!start(dev, w, h, toW, toH, o)) {
         g_gaveUp = true;
         stop();
     }
@@ -524,24 +563,29 @@ bool run(IDirect3DDevice9* dev, const Frame& f) {
     if (!ready() || f.view < 0 || f.view >= helper::kViews) return false;
     Link& l = *g_link;
     helper::Shared& s = *l.s;
-    if (f.w > s.w || f.h > s.h || !f.colour || !f.motion || !f.depth) return false;
+    D3DSURFACE_DESC to = {};
+    if (f.result) f.result->GetLevelDesc(0, &to);
+    if (f.w > s.w || f.h > s.h || to.Width > s.upW || to.Height > s.upH || !f.colour || !f.result || !f.motion || !f.depth) return false;
     const bool was = wantsWas(), depth = wantsDepth();
     if (was && !distances(dev, f, g_was, g_wasShader, kWas, toLast(f).c)) return false;
     if (depth && !distances(dev, f, g_depth, g_copy, kCopy, {})) return false;
     const bool shading = generates() && !f.view;
     if (shading) {
         const float up = tanf(f.camera.fov / 2);
-        contact::solid(f.depth, f.motion, f.w, f.h, toLast(f).c, {up * f.camera.aspect, up});
+        contact::solid(scaled::game(f.depth), f.motion, f.w, f.h, toLast(f).c, {up * f.camera.aspect, up}); // the game's own: it still adds water to it
     }
+    g_smooth = shading;
     g_lastCameras[f.view] = f.camera;
 
     helper::Job j = {};
     j.work = helper::Work::Upscale;
     j.view = f.view;
-    j.w = j.toW = f.w;
-    j.h = j.toH = f.h;
-    j.jitterX = f.jitterX;
-    j.jitterY = f.jitterY;
+    j.w = f.w;
+    j.h = f.h;
+    j.toW = to.Width;
+    j.toH = to.Height;
+    j.jitterX = f.shift.jitterX;
+    j.jitterY = f.shift.jitterY;
     j.ms = g_ms;
     j.nearest = f.camera.nearest;
     j.farthest = f.camera.farthest;
@@ -558,9 +602,12 @@ bool run(IDirect3DDevice9* dev, const Frame& f) {
     if (!f.view) g_scene = j;
     g_scenes++;
     g_sceneMotion = f.motion;
-    const bool sent = s.upscales && send(dev, l, j, {{f.colour, helper::Colour}, {f.motion, helper::Motion}, {depth ? g_depth.texture : nullptr, helper::Depth}, {was ? g_was.texture : nullptr, helper::Was}}, {f.colour, helper::Result});
-    if (shading) contact::smoothed(dev, f.colour);
+    const bool sent = s.upscales && send(dev, l, j, {{f.colour, helper::Colour}, {f.motion, helper::Motion}, {depth ? g_depth.texture : nullptr, helper::Depth}, {was ? g_was.texture : nullptr, helper::Was}}, {f.result, helper::Result});
     return sent;
+}
+
+void finished(IDirect3DDevice9* dev, IDirect3DTexture9* scene) {
+    if (std::exchange(g_smooth, false)) contact::smoothed(dev, scene);
 }
 
 void occlusion(IDirect3DDevice9* dev, const Frame& f, const contact::Quad& q, bool blurred) {
@@ -606,6 +653,7 @@ bool between(IDirect3DDevice9* dev, IDirect3DTexture9* finished, IDirect3DTextur
 }
 
 void release() {
+    if (g_link) waitForAll(*g_link); // a reset fails while anything still holds one of the game's
     contact::release();
     g_depth.free();
     g_was.free();
@@ -627,12 +675,13 @@ void preset(int) {}
 void debugPicture(bool) {}
 Method wanted() { return Method::None; }
 bool active() { return false; }
-void update(IDirect3DDevice9*, UINT, UINT, const Output&) {}
+void update(IDirect3DDevice9*, UINT, UINT, UINT, UINT, const Output&) {}
 bool between(IDirect3DDevice9*, IDirect3DTexture9*, IDirect3DTexture9*, IDirect3DTexture9*) { return false; }
 bool ready() { return false; }
 bool gaveUp() { return false; }
 bool generates() { return false; }
 bool run(IDirect3DDevice9*, const Frame&) { return false; }
+void finished(IDirect3DDevice9*, IDirect3DTexture9*) {}
 void occlusion(IDirect3DDevice9*, const Frame&, const contact::Quad&, bool) {}
 void release() {}
 } // namespace upscale

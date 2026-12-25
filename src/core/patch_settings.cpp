@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <optional>
 
@@ -102,21 +103,42 @@ std::string_view dlssPresetName(int preset) {
     return preset >= 10 && preset <= 13 ? kLetters[preset - 10] : "Auto";
 }
 
-int antialiasing(bool fxaa, const PatchSettings& p, bool patch) {
-    if (patch && p.upscaler == 1) return kAaFsr;
-    if (patch && p.upscaler == 2) return kAaDlss;
+constexpr std::string_view kUpscaling[] = {"Off", "Quality", "Balanced", "Performance"};
+
+int upscalingFromName(std::string_view name) {
+    for (int i = 0; i < 4; ++i)
+        if (same(trim(name), kUpscaling[i]))
+            return i;
+    return -1;
+}
+
+std::string_view upscalingName(int upscaling) { return kUpscaling[upscaling >= 0 && upscaling < 4 ? upscaling : 0]; }
+
+float upscalingShare(const PatchSettings& p) {
+    if (!p.upscaler || p.upscaling < 1 || p.upscaling > 3)
+        return 1;
+    static constexpr float kFsr[] = {1 / 1.5f, 1 / 1.7f, 0.5f}, kDlss[] = {2 / 3.f, 0.58f, 0.5f};
+    return (p.upscaler == 2 ? kDlss : kFsr)[p.upscaling - 1];
+}
+
+int drawnSize(int full, float share) {
+    return share < 1 ? std::max(2 * static_cast<int>(std::lround(static_cast<float>(full) * share / 2)), 2) : full;
+}
+
+int antialiasing(bool fxaa, const PatchSettings& p) {
+    if (p.upscaler == 1) return kAaFsr;
+    if (p.upscaler == 2) return kAaDlss;
     return fxaa ? kAaFxaa : kAaOff;
 }
 
-void chooseAntialiasing(int choice, bool& fxaa, PatchSettings& p, bool patch) {
+void chooseAntialiasing(int choice, bool& fxaa, PatchSettings& p) {
     if (choice == kAaFsr || choice == kAaDlss) {
-        if (!patch) return;
         p.upscaler = choice == kAaFsr ? 1 : 2;
         fxaa = true;
         return;
     }
     fxaa = choice == kAaFxaa;
-    if (patch) p.upscaler = 0;
+    p.upscaler = 0;
 }
 
 std::string setIniValue(std::string_view text, std::string_view section, std::string_view key, std::string_view value) {
@@ -171,6 +193,8 @@ PatchSettings readPatchSettings(std::string_view text) {
     whole("Graphics", "Upscaler", s.upscaler, 0, 3);
     if (const auto v = value(text, "Graphics", "DlssPreset"); v && dlssPresetFromName(*v) >= 0)
         s.dlssPreset = dlssPresetFromName(*v);  // anything else: L, as the patch does
+    if (const auto v = value(text, "Graphics", "Upscaling"))
+        s.upscaling = std::max(upscalingFromName(*v), 0);
     return s;
 }
 
@@ -200,6 +224,8 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     put("Graphics", "Upscaler", n(was.upscaler), n(now.upscaler));
     if (was.dlssPreset != now.dlssPreset)
         out = setIniValue(out, "Graphics", "DlssPreset", dlssPresetName(now.dlssPreset));
+    if (was.upscaling != now.upscaling)
+        out = setIniValue(out, "Graphics", "Upscaling", upscalingName(now.upscaling));
     return out;
 }
 

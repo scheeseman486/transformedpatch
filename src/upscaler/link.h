@@ -11,7 +11,7 @@
 
 namespace helper {
 
-constexpr uint32_t kVersion = 6;
+constexpr uint32_t kVersion = 7;
 constexpr int kViews = 4, kJobs = 16; // jobs kept at a time; more than can be on their way
 
 constexpr uint64_t given(uint64_t job) { return job * 3 - 2; }
@@ -52,7 +52,9 @@ struct Shared {
     State state;
     uint32_t hdr;       // the finished picture is HDR10
     uint32_t preset; // DLSS's model, as its library counts them. 0: its own choice
-    uint32_t w, h, toW, toH; // the largest
+    uint32_t w, h;     // of the scene as it's drawn: the largest
+    uint32_t upW, upH; // and as it comes out of the antialiasing
+    uint32_t toW, toH; // of the finished picture
     float nits;           // the screen's brightest
     uint8_t card[16];   // the graphics card's UUID
     uint64_t semaphore, wake, parent; // handles, in the helper's process
@@ -65,8 +67,8 @@ struct Shared {
     char message[256]; // why it failed
     wchar_t folder[260]; // where the vendor's files are
     Job jobs[kJobs];
-#ifdef TP_TIMES // tests only: when each job began and ended on the card, by its own clock
-    uint64_t ticks[kJobs][2];
+#ifdef TP_TIMES // tests only: when each job began and ended on the card and when the pictures were given back, by its own clock
+    uint64_t ticks[kJobs][3];
 #endif
 };
 static_assert(sizeof(Picture) == 24 && sizeof(Job) == 120 && sizeof(Shared) % 8 == 0);

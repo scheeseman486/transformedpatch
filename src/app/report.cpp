@@ -117,7 +117,6 @@ std::string diagnosticsReport(const Profile& profile) {
            pr.autoLaunchSeconds, pr.windowed ? "windowed" : "fullscreen", pr.launchingPadIsPlayer1 ? "on" : "off");
 
     const PatchSettings& pt = profile.patch;
-    // Online is blocked by the patch, and by the racers' grid plugin, which loads with the patch off too.
     const bool avatarMii = profile.patchInstalled && racers::racerStatus(paths.gameDir, racers::Who::AvatarMii).enabled;
     const bool miku = profile.patchInstalled && racers::racerStatus(paths.gameDir, racers::Who::Miku).enabled;
     const bool racersOn = avatarMii || miku;

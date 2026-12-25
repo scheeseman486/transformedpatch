@@ -13,25 +13,28 @@ bool launchGame(Profile& profile, const LaunchRequest& req, std::string& error) 
         log::write("launch: %s missing", win::u8(profile.paths.gameExe()).c_str());
         return false;
     }
-    // With the patch on, its loader goes into the game's import list as the game starts.
-    // Otherwise the game starts exactly as shipped, with nothing of ours in it.
+    // The patch's loader goes into the game's import list as the game starts. Unpatched, the game
+    // starts exactly as shipped, with nothing of ours in it.
     std::wstring loader;
-    if (profile.patchActive()) {
-        // Puts the loader in place, and removes an older install's d3d9.dll loader.
-        if (const std::string e = fix::loaderUpdateDue(profile.paths.gameDir) ? fix::updateFix(profile.paths.gameDir) : "";
-            !e.empty()) {
-            error = e;
-            log::write("launch: fix update: %s", e.c_str());
-            return false;
-        }
-        if (!win::fileExists(profile.paths.patchLoader())) {
+    if (!req.unpatched) {
+        // The launcher's window keeps the files current; --launch, or a failure there, leaves it to this.
+        if (!profile.patchInstalled || fix::loaderUpdateDue(profile.paths.gameDir))
+            error = installPatch(profile);
+        else
+            adoptPatch(profile);
+        if (error.empty() && !win::fileExists(profile.paths.patchLoader()))
             error = "The patch's loader is missing";
+        if (!error.empty()) {
+            log::write("launch: %s", error.c_str());
             return false;
         }
         loader = kPatchLoader;
     } else if (req.racersOn) {
-        error = "Racers are on. Turn them off to start the game unpatched.";
+        error = "Turn off the racers in Mods to start the game unpatched.";
         log::write("launch: unpatched start refused, racers are on");
+        return false;
+    } else if (error = fix::removeOldLoader(profile.paths.gameDir); !error.empty()) {
+        log::write("launch: unpatched start refused, the old d3d9.dll loader can't be removed");
         return false;
     }
     if (!saveProfile(profile)) {
@@ -49,7 +52,7 @@ bool launchGame(Profile& profile, const LaunchRequest& req, std::string& error) 
     // Windowed on a fast desktop, the game would present at the desktop's rate and judder.
     // DXVK (Proton's D3D9) can hold it to 60; a value the user set themselves wins. The
     // runtime patch paces the game itself, at any rate.
-    if (!profile.patchActive() && !profile.settings.fullscreen && win::isWine() && win::envVar(L"DXVK_FRAME_RATE").empty())
+    if (req.unpatched && !profile.settings.fullscreen && win::isWine() && win::envVar(L"DXVK_FRAME_RATE").empty())
         env.emplace_back(L"DXVK_FRAME_RATE", L"60");
 
     return startGame(profile.paths, req.gameArgs, env, loader, error);

@@ -14,7 +14,9 @@
 
 namespace tl::ui {
 
-enum class Page { Main, Graphics, Patch, Controls, Settings, Bindings };
+enum class Page { Main, Display, Quality, Fixes, Mods, Controls, Settings, Bindings, Count };
+// The pages with a tab, in order.
+inline constexpr Page kTabPages[] = {Page::Display, Page::Quality, Page::Fixes, Page::Mods, Page::Controls, Page::Settings};
 
 // One connected controller as the UI shows it, in player order.
 struct PadView {
@@ -35,7 +37,7 @@ struct PadView {
     bool rebindable() const { return device >= 0 && sdlId != 0 && bind.layoutKnown; }
 };
 
-// A set of extra racers on the Patch page (docs/PLAN.md §6, Racers): Avatar and Mii, or Hatsune
+// A set of extra racers on the Mods page (docs/PLAN.md §6, Racers): Avatar and Mii, or Hatsune
 // Miku, who is downloaded instead of imported and goes straight to Running, or is made from
 // downloads the user already has (Files).
 struct RacersView {
@@ -60,19 +62,19 @@ struct RacersView {
     bool importing() const { return stage == Stage::Choosing || stage == Stage::Running || stage == Stage::Cancelling; }
 };
 
-// Transformed Fix on the Patch page: installed from the exe, or removed.
+// Transformed Fix, installed from the exe and kept current by itself.
 struct FixView {
-    bool blocked = false;  // another program's d3d9.dll is beside the game
-    bool busy = false;     // installing or removing
-    std::string error;     // the last failure, under the row
+    bool busy = false;  // its files are being written
+    std::string error;  // why they couldn't be: on Main and Fixes
 };
 
 // The upscalers folder beside the game (docs/TEMPORAL.md): the patch's helper and each maker's files.
-// Nvidia's isn't included with the patch. Looked at when Graphics opens and when the window comes back.
+// Nvidia's isn't included with the patch. Looked at when Display opens and when the window comes back.
 struct UpscalerFiles {
     bool helper = false;  // TransformedUpscaler.exe
     bool fsr = false;     // AMD's loader and upscaler
     bool dlss = false;    // nvngx_dlss.dll
+    std::string dlssVersion;  // "310.9.16"; empty if it doesn't say
     friend bool operator==(const UpscalerFiles&, const UpscalerFiles&) = default;
 };
 
@@ -100,6 +102,7 @@ struct AppState {
 
     bool banner = false;  // "Recommended settings applied" (first run)
     std::string error;    // shown on Main when a launch fails
+    bool launchMenu = false;  // the menu beside LAUNCH is open
 
     // Auto launch (docs/PLAN.md §6): progress 0..1 while counting.
     bool counting = false;
@@ -108,6 +111,7 @@ struct AppState {
 
     // Requests for the shell.
     bool requestLaunch = false;
+    bool requestUnpatched = false;  // start the game without the patch
     bool requestQuit = false;
     bool requestWindowMode = false;  // prefs.windowed changed
     unsigned requestIdentify = 0;    // SDL joystick id to rumble
@@ -125,7 +129,6 @@ struct AppState {
     int requestMikuFile = -1;          // open the file prompt for the model (0) or the audio (1)
     bool requestUseMikuFiles = false;  // install from miku.files
     int requestMikuSwitch = -1;   // switch her off (0) or on (1)
-    int requestFix = -1;     // remove (0) or install (1) Transformed Fix
 
     RacersView racers, miku;
     // One popover at a time: whichever set is being installed.

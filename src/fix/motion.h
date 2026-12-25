@@ -19,6 +19,7 @@ bool install(const Patch& patch, frame::Log log);
 void attach(IDirect3DDevice9* dev, void (*patch)(void** at, void* to));
 // The game begins the last stage of a view: water, sky, see-through models, then particles. What is solid is drawn and lit.
 void lastStage();
+void endScene(IDirect3DDevice9* dev); // the game goes on to something else: the view is antialiased if it wasn't yet
 // Right after the game's occlusion draw. See contact.h.
 void occlusion(IDirect3DDevice9* dev, const contact::Quad& q, bool blurred);
 // Numbers what moves by itself in the game's shadow map, for contact.h: from 1, in its colour's alpha.

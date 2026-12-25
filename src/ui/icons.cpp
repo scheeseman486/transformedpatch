@@ -30,7 +30,13 @@ const Source kSources[] = {
      false},
     {"M7 4.5v15l12-7.5z", true},
     {"M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2z M8 11V8a4 4 0 0 1 8 0v3", false},
-    {"M13.5 3L5 13.5h6.5L10.5 21L19 10.5h-6.5z", false},
+    {"M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z M8.5 12l2.5 2.5 4.5-5", false},
+    {"M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M3 16.5l5-5 4 4 3-3 6 6"
+     "M13.9 8.5a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z",
+     false},
+    {"M12 3l9 5-9 5-9-5z M3 13l9 5 9-5", false},
+    {"M4 7h16M4 12h16M4 17h16", false},
+    {"M7 4.5v15l12-7.5z", false},
 };
 static_assert(sizeof kSources / sizeof kSources[0] == static_cast<int>(Icon::Count));
 
@@ -54,6 +60,16 @@ public:
             case 'l': lineTo(point(rel)); break;
             case 'h': lineTo({number() + (rel ? cur_.x : 0), cur_.y}); break;
             case 'v': lineTo({cur_.x, number() + (rel ? cur_.y : 0)}); break;
+            case 'c': {
+                const Vec from = out_.empty() ? cur_ : out_.back().points.back();
+                const Vec a = point(rel), b = point(rel), to = point(rel);
+                for (int i = 1; i <= 12; ++i) {
+                    const float t = static_cast<float>(i) / 12, u = 1 - t;
+                    const float k0 = u * u * u, k1 = 3 * u * u * t, k2 = 3 * u * t * t, k3 = t * t * t;
+                    lineTo({k0 * from.x + k1 * a.x + k2 * b.x + k3 * to.x, k0 * from.y + k1 * a.y + k2 * b.y + k3 * to.y});
+                }
+                break;
+            }
             case 'a': {
                 const float rx = number(), ry = number(), rot = number();
                 const bool large = number() != 0, sweep = number() != 0;

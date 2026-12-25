@@ -33,6 +33,14 @@ struct Image {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED; // as of the last recorded barrier
 };
 
+// Changes of layout to be made together.
+struct Barriers {
+    VkImageMemoryBarrier list[16];
+    uint32_t count = 0;
+    void add(VkImage i, VkImageLayout from, VkImageLayout to, uint32_t fromFamily = VK_QUEUE_FAMILY_IGNORED, uint32_t toFamily = VK_QUEUE_FAMILY_IGNORED);
+    void add(Image& i, VkImageLayout to, uint32_t fromFamily = VK_QUEUE_FAMILY_IGNORED, uint32_t toFamily = VK_QUEUE_FAMILY_IGNORED);
+};
+
 enum class Share { No, Export, Import }; // Export: makes the handle. Import: uses it
 
 struct Device {
@@ -55,6 +63,8 @@ struct Device {
 
     // `from`/`to`: queue families, for handing a picture to the other process (VK_QUEUE_FAMILY_EXTERNAL) and taking it back.
     void barrier(VkCommandBuffer c, Image& i, VkImageLayout to, uint32_t fromFamily = VK_QUEUE_FAMILY_IGNORED, uint32_t toFamily = VK_QUEUE_FAMILY_IGNORED) const;
+    // Several at once: the card empties itself for every call, however many pictures are in it.
+    void barriers(VkCommandBuffer c, const Barriers& b) const;
     // Runs after `wait` is reached and then signals `done`; either may be 0.
     VkResult submit(VkCommandBuffer c, VkSemaphore s, uint64_t wait, uint64_t done) const;
 };

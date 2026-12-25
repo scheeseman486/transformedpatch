@@ -30,6 +30,11 @@ struct Copy final : Vendor {
 };
 
 constexpr int kAtOnce = 4; // jobs handed to the graphics card and not known to be done
+#ifdef TP_TIMES
+constexpr uint32_t kStamps = 3; // of the card's clock for each
+#else
+constexpr uint32_t kStamps = 2;
+#endif
 
 struct Slot {
     VkCommandBuffer commands;
@@ -79,7 +84,7 @@ struct Helper {
         const VkCommandBufferAllocateInfo ca = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
         for (Slot& i : slots)
             if (!r) r = d.vkAllocateCommandBuffers(d.device, &ca, &i.commands);
-        const VkQueryPoolCreateInfo qc = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, nullptr, 0, VK_QUERY_TYPE_TIMESTAMP, kAtOnce * 2, 0};
+        const VkQueryPoolCreateInfo qc = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, nullptr, 0, VK_QUERY_TYPE_TIMESTAMP, kAtOnce * kStamps, 0};
         if (!r) r = d.vkCreateQueryPool(d.device, &qc, nullptr, &times);
         if (r) return snprintf(s.message, sizeof s.message, "the graphics card has no room (%d)", r), false;
         VkPhysicalDeviceProperties2 p = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
@@ -99,8 +104,8 @@ struct Helper {
         const VkCommandBuffer c = slots[0].commands;
         const VkCommandBufferBeginInfo b = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
         if (d.vkBeginCommandBuffer(c, &b)) return;
-        j.toW = s.w; // as upscale.cpp asks for it
-        j.toH = s.h;
+        j.toW = s.upW; // as upscale.cpp asks for it
+        j.toH = s.upH;
         if (vendor && s.upscales) vendor->prepare(c, j, p, true, false);
         j.toW = s.toW;
         j.toH = s.toH;
@@ -124,8 +129,8 @@ struct Helper {
         Slot& slot = slots[at];
         if (slot.job) {
             if (!reached(helper::worked(slot.job), 5'000'000'000)) return say("job %llu doesn't end", slot.job), false;
-            uint64_t t[2];
-            if (!d.vkGetQueryPoolResults(d.device, times, at * 2, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT)) {
+            uint64_t t[kStamps];
+            if (!d.vkGetQueryPoolResults(d.device, times, at * kStamps, kStamps, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT)) {
                 s.cost[int(slot.work)] = float(t[1] - t[0]) * tick;
 #ifdef TP_TIMES
                 memcpy(s.ticks[slot.job % helper::kJobs], t, sizeof t);
@@ -137,24 +142,30 @@ struct Helper {
         const VkCommandBuffer c = slot.commands;
         const VkCommandBufferBeginInfo b = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
         if (d.vkBeginCommandBuffer(c, &b)) return false;
-        d.vkCmdResetQueryPool(c, times, at * 2, 2);
+        d.vkCmdResetQueryPool(c, times, at * kStamps, kStamps);
 
         const bool up = j.work == helper::Work::Upscale, plain = (up ? s.vendor : s.generator) == helper::Vendor::Copy;
         const auto reads = [&](int i) { return i == helper::Depth || i == helper::Was || i == helper::Motion || (up ? i == helper::Colour || i == helper::Exposure : i == helper::Screen || i == helper::Bare); };
         const int to = up ? helper::Result : helper::Between;
         const auto ready = plain ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        vk::Barriers take, give;
         for (int i = 0; i < helper::kSlots; i++)
-            if (pictures[i].image && (reads(i) || i == to)) d.barrier(c, pictures[i], i == to ? VK_IMAGE_LAYOUT_GENERAL : ready, VK_QUEUE_FAMILY_EXTERNAL, d.family);
-        d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * 2);
+            if (pictures[i].image && (reads(i) || i == to)) take.add(pictures[i], i == to ? VK_IMAGE_LAYOUT_GENERAL : ready, VK_QUEUE_FAMILY_EXTERNAL, d.family);
+        d.barriers(c, take);
+        d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * kStamps);
         const auto picture = [&](int i) { return pictures[i].image ? &pictures[i] : nullptr; };
         const Pictures p = {picture(helper::Colour), picture(helper::Depth), picture(helper::Motion), picture(helper::Exposure), picture(helper::Result), picture(helper::Screen), picture(helper::Between), picture(helper::Was), picture(helper::Bare)};
         const bool ok = up ? vendor && vendor->upscale(c, j, p) : generator && s.generates && generator->generate(c, j, p);
-        d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * 2 + 1);
+        d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * kStamps + 1);
 #ifdef TP_RECORD
         if (up) record(c, n, j);
 #endif
         for (int i = 0; i < helper::kSlots; i++)
-            if (pictures[i].image && (reads(i) || i == to)) d.barrier(c, pictures[i], VK_IMAGE_LAYOUT_GENERAL, d.family, VK_QUEUE_FAMILY_EXTERNAL);
+            if (pictures[i].image && (reads(i) || i == to)) give.add(pictures[i], VK_IMAGE_LAYOUT_GENERAL, d.family, VK_QUEUE_FAMILY_EXTERNAL);
+        d.barriers(c, give);
+#ifdef TP_TIMES
+        d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * kStamps + 2);
+#endif
         if (!ok) {
             if (s.failed + 1 < n || !s.failed) say("job %llu failed", static_cast<unsigned long long>(n));
             s.failed = n;
@@ -195,7 +206,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR name, int) {
     static Helper h = {*s};
     const bool ok = h.start();
     if (!ok) say("%s", s->message);
-    else say("ready: %s, upscales %u, generates %u, %ux%u to %ux%u", s->name, s->upscales, s->generates, s->w, s->h, s->toW, s->toH);
+    else say("ready: %s, upscales %u, generates %u, %ux%u to %ux%u, shown at %ux%u", s->name, s->upscales, s->generates, s->w, s->h, s->upW, s->upH, s->toW, s->toH);
     __atomic_store_n(&s->state, ok ? helper::State::Ready : helper::State::Failed, __ATOMIC_RELEASE);
     if (!ok) return 3;
 

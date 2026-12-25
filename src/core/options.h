@@ -9,7 +9,7 @@ namespace tl {
 enum class Command {
     Ui,        // no command: the launcher window
     Default,   // Steam's install script: write the recommended profile if there's none
-    Launch,    // --launch: write the configs and start the game, no window
+    Launch,    // --launch: write the configs and start the game, no window. --launch-unpatched: without the patch
     Licenses,  // --licenses
     Version,   // --version
     Report,    // --report: print the diagnostics report
@@ -17,6 +17,7 @@ enum class Command {
 
 struct Options {
     Command command = Command::Ui;
+    bool unpatched = false;              // Launch: exactly as shipped
     std::wstring gameDir;                // --game-dir <dir> (development)
     std::wstring screenshot;             // --screenshot <file.bmp>: draw one frame to a file, exit
     std::wstring page;                   // --page <name>: open on this page (with --screenshot)

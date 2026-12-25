@@ -55,7 +55,7 @@ PadFamily familyOf(SDL_GamepadType t) {
     }
 }
 
-// --page for screenshots: "graphics", optionally with ":pad", ":keys", ":ps", ":ps4", ":nintendo", ":nintendosteam",
+// --page for screenshots: "display", optionally with ":pad", ":keys", ":ps", ":ps4", ":nintendo", ":nintendosteam",
 // ":demo" (sample controllers), ":rtx" (a sample Nvidia RTX card) and ":p2" to ":p4" (whose Bindings).
 struct PageSpec {
     Page page = Page::Main;
@@ -65,6 +65,8 @@ struct PageSpec {
     bool rtx = false;
     bool online = false;                                 // "online": patched online play on
     bool licences = false;
+    bool launchMenu = false;                             // "launchmenu": open beside LAUNCH
+    bool noFix = false;                                  // "nofix": the patch couldn't be installed
     bool counting = false;
     bool listening = false;
     int player = 0;
@@ -81,8 +83,12 @@ PageSpec parsePageSpec(const std::string& spec) {
     while (pos <= spec.size()) {
         const std::size_t end = std::min(spec.find(':', pos), spec.size());
         const std::string t = spec.substr(pos, end - pos);
-        if (t == "graphics") ps.page = Page::Graphics;
-        else if (t == "patch") ps.page = Page::Patch;
+        if (t == "display") ps.page = Page::Display;
+        else if (t == "quality") ps.page = Page::Quality;
+        else if (t == "fixes") ps.page = Page::Fixes;
+        else if (t == "mods") ps.page = Page::Mods;
+        else if (t == "launchmenu") ps.launchMenu = true;
+        else if (t == "nofix") ps.noFix = true;
         else if (t == "controls") ps.page = Page::Controls;
         else if (t == "settings") ps.page = Page::Settings;
         else if (t == "bindings") ps.page = Page::Bindings;
@@ -98,17 +104,17 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "online") ps.online = true;
         else if (t == "countdown") ps.counting = true;
         else if (t == "listening") ps.listening = true;
-        else if (t == "import") { ps.page = Page::Patch; ps.racers = RacersView::Stage::Running; }
-        else if (t == "imported") { ps.page = Page::Patch; ps.racers = RacersView::Stage::Done; }
-        else if (t == "importfail") { ps.page = Page::Patch; ps.racers = RacersView::Stage::Failed; }
-        else if (t == "found") { ps.page = Page::Patch; ps.racers = RacersView::Stage::Found; }
+        else if (t == "import") { ps.page = Page::Mods; ps.racers = RacersView::Stage::Running; }
+        else if (t == "imported") { ps.page = Page::Mods; ps.racers = RacersView::Stage::Done; }
+        else if (t == "importfail") { ps.page = Page::Mods; ps.racers = RacersView::Stage::Failed; }
+        else if (t == "found") { ps.page = Page::Mods; ps.racers = RacersView::Stage::Found; }
         else if (t == "noracers") ps.noRacers = true;
-        else if (t == "miku") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Running; }
-        else if (t == "mikudownload") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Running; ps.mikuDownloading = true; }
-        else if (t == "mikudone") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Done; }
-        else if (t == "mikufiles") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Files; }
-        else if (t == "mikuchosen") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Files; ps.mikuChosen = true; }
-        else if (t == "mikufail") { ps.page = Page::Patch; ps.miku = RacersView::Stage::Failed; }
+        else if (t == "miku") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Running; }
+        else if (t == "mikudownload") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Running; ps.mikuDownloading = true; }
+        else if (t == "mikudone") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Done; }
+        else if (t == "mikufiles") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Files; }
+        else if (t == "mikuchosen") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Files; ps.mikuChosen = true; }
+        else if (t == "mikufail") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Failed; }
         else if (t.size() == 2 && t[0] == 'p' && t[1] >= '1' && t[1] <= '4') ps.player = t[1] - '1';
         pos = end + 1;
     }
@@ -190,22 +196,21 @@ private:
     void frame();
     void applyRequests();
     void applyWindowMode();
-    void launch();
+    void launch(bool unpatched);
     int screenshot();
     // The Avatar and Mii racers (docs/PLAN.md §6, Racers).
     void refreshRacers(bool repair = false);
     void switchRacers(racers::Who who, bool on);
     void refreshOnlineCode();
     void refreshUpscalers();
-    void updateFix();
-    void changeFix(bool install);
+    void installFix();
     void lookForImage();
     void chooseImage();
     void chooseMikuFile(int which);
     // From the disc image, or for Miku from the user's own downloads, else from GameBanana.
     void startImport(racers::Who who, const std::wstring& file = L"", const std::wstring& audio = L"");
     RacersView& view(racers::Who who) { return who == racers::Who::Miku ? st_.miku : st_.racers; }
-    // The control on the Patch page that a set's popover came from.
+    // The control on the Mods page that a set's popover came from.
     Id racersRow(racers::Who who) const {
         return makeId(who != racers::Who::Miku ? "racers" : st_.miku.fromFiles && !st_.miku.installed ? "mikufiles" : "miku");
     }
@@ -235,7 +240,8 @@ private:
     bool scanned_ = false;
     bool scanBusy_ = false;
     Uint64 scanDue_ = 0;  // when the next scan starts; 0: none due
-    bool launchWaiting_ = false;  // Launch waits for the scan in flight
+    bool launchWaiting_ = false;  // Launch waits for the scan in flight, or for the patch's files
+    bool launchUnpatched_ = false;  // which launch that is
     Uint64 listenUntil_ = 0;
     // Auto launch.
     Uint64 countdownStart_ = 0, countdownMs_ = 0;
@@ -253,7 +259,7 @@ private:
     bool running_ = true;
     bool launched_ = false;
     bool screenshot_ = false;
-    Id pageFocus_[6] = {};
+    Id pageFocus_[static_cast<int>(Page::Count)] = {};
     Uint64 lastFrame_ = 0;
     // The racer import or download, on a thread of its own so the worker stays free for controller scans.
     struct ImportJob {
@@ -357,12 +363,12 @@ void App::startBackgroundWork() {
         });
     });
     requestScan(0);
-    updateFix();
+    installFix();
     refreshRacers(true);
     refreshUpscalers();
 }
 
-// Which of FSR's and DLSS's files are beside the game, for Graphics' anti-aliasing. A few file
+// Which of FSR's and DLSS's files are beside the game, for Display's anti-aliasing. A few file
 // checks: cheap enough for the main thread.
 void App::refreshUpscalers() {
     const std::wstring d = prof_.paths.upscalersDir() + L"\\";
@@ -370,59 +376,34 @@ void App::refreshUpscalers() {
     f.helper = win::fileExists(d + L"TransformedUpscaler.exe");
     f.fsr = win::fileExists(d + L"amd_fidelityfx_loader_vk.dll") && win::fileExists(d + L"amd_fidelityfx_upscaler_vk.dll");
     f.dlss = win::fileExists(d + L"nvngx_dlss.dll");
+    if (f.dlss)
+        f.dlssVersion = win::fileVersion(d + L"nvngx_dlss.dll");
     if (!(f == st_.upscalers)) {
         st_.upscalers = f;
         redraw_ = std::max(redraw_, 2);
     }
 }
 
-// While the fix is installed, its loader and patch follow the exe's copy (as the grid plugin
-// does), so the two never drift apart.
-void App::updateFix() {
+// The patch is always there, and its loader and files follow the exe's copy (as the grid plugin
+// does), so they never drift apart.
+void App::installFix() {
+    if (!st_.gameFound)
+        return;
     const std::wstring dir = prof_.paths.gameDir;
-    worker_.post([this, dir] {
-        if (const std::string e = fix::updateFix(dir); !e.empty())
-            log::write("fix: update: %s", e.c_str());
-        const fix::FixStatus s = fix::fixStatus(dir);
-        worker_.toMain([this, s] {
-            st_.fix.blocked = s.blocked;
-            redraw_ = std::max(redraw_, 1);
-        });
-    });
-}
-
-void App::changeFix(bool install) {
-    const std::wstring dir = prof_.paths.gameDir, iniPath = prof_.paths.patchIni();
-    log::write("fix: %s", install ? "installing" : "removing");
     st_.fix.busy = true;
-    st_.fix.error.clear();
-    worker_.post([this, dir, iniPath, install] {
-        std::string error;
-        if (install) {
-            error = fix::installFix(dir);
-        } else {
-            // The racers need the fix's loader for their grid plugin: off first.
-            for (const racers::Who who : {racers::Who::AvatarMii, racers::Who::Miku})
-                if (error.empty() && racers::racerStatus(dir, who).enabled)
-                    error = racers::setRacersEnabled(dir, who, false);
-            if (error.empty())
-                error = fix::removeFix(dir);
-        }
-        const fix::FixStatus s = fix::fixStatus(dir);
-        std::string ini;
-        const bool haveIni = s.installed && win::readFile(iniPath, ini);
-        worker_.toMain([this, error, s, haveIni, ini = std::move(ini)] {
+    worker_.post([this, dir] {
+        const std::string error = fix::installFix(dir);
+        worker_.toMain([this, error] {
             if (!error.empty())
                 log::write("fix: %s", error.c_str());
             st_.fix.busy = false;
             st_.fix.error = error;
-            st_.fix.blocked = s.blocked;
-            prof_.patchInstalled = s.installed;
-            prof_.patch = haveIni ? readPatchSettings(ini) : PatchSettings{};
-            prof_.patchSaved = prof_.patch;
-            prof_.patchDirty = false;
-            redraw_ = std::max(redraw_, 2);
-            refreshRacers();
+            adoptPatch(prof_);
+            redraw_ = std::max(redraw_, 1);
+            if (launchWaiting_ && !scanBusy_ && !scanDue_) {
+                launchWaiting_ = false;
+                launch(launchUnpatched_);
+            }
         });
     });
 }
@@ -452,10 +433,10 @@ void App::refreshRacers(bool repair) {
     });
 }
 
-// Worked out by the fix's own code, so it's the tag the game will use. Read when the Patch page opens (tracks may
+// Worked out by the fix's own code, so it's the tag the game will use. Read when the Mods page opens (tracks may
 // have been added meanwhile) and after anything there that changes it.
 void App::refreshOnlineCode() {
-    if (st_.page != Page::Patch)
+    if (st_.page != Page::Mods)
         return;
     const std::wstring dir = prof_.paths.gameDir + L"\\";
     worker_.post([this, dir] {
@@ -1194,6 +1175,7 @@ void App::frame() {
     const Page pageAtStart = st_.page;
     const Id focusAtStart = ui_.focus();
     const bool popoverAtStart = st_.racersPopover(), mikuAtStart = st_.miku.popover();
+    const bool menuAtStart = st_.launchMenu;
 
     // The system file prompt is up: the launcher behind it takes no input.
     if (st_.racers.stage == RacersView::Stage::Choosing || st_.miku.prompting) {
@@ -1204,18 +1186,20 @@ void App::frame() {
     }
 
     // Page shortcuts that apply everywhere.
-    const bool modal = st_.licencesOpen || st_.racersPopover();
+    const bool modal = st_.licencesOpen || st_.racersPopover() || st_.launchMenu;
     if (!modal && (in_.pagePrev || in_.pageNext) &&
-        (st_.page == Page::Graphics || st_.page == Page::Patch || st_.page == Page::Controls || st_.page == Page::Settings)) {
-        static const Page kOrder[] = {Page::Graphics, Page::Patch, Page::Controls, Page::Settings};
-        const int i = static_cast<int>(std::find(kOrder, kOrder + 4, st_.page) - kOrder);
-        st_.page = kOrder[(i + (in_.pageNext ? 1 : 3)) % 4];
+        std::find(std::begin(kTabPages), std::end(kTabPages), st_.page) != std::end(kTabPages)) {
+        const int n = static_cast<int>(std::size(kTabPages));
+        const int i = static_cast<int>(std::find(std::begin(kTabPages), std::end(kTabPages), st_.page) - std::begin(kTabPages));
+        st_.page = kTabPages[(i + (in_.pageNext ? 1 : n - 1)) % n];
     }
     if (in_.launch && !modal && !st_.racersImporting())
         st_.requestLaunch = true;
-    // Leaving the banner's page dismisses it.
-    if (st_.page != Page::Main)
-        st_.banner = false;
+    // Leaving their page dismisses these.
+    if (st_.page != Page::Main) {
+        st_.banner = st_.launchMenu = false;
+        st_.error.clear();
+    }
 
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(static_cast<float>(pw), static_cast<float>(ph));
@@ -1233,18 +1217,27 @@ void App::frame() {
         r.downloading = import_->progress.downloading.load();
     }
     if (st_.racersPopover()) {
-        // The Patch page underneath is inert.
+        // The Mods page underneath is inert.
         Ui inert;
         inert.beginFrame(FrameInput{}, InputMode::Mouse);
         Ctx under{inert, painter, v_, st_, art_};
-        st_.page = Page::Patch;
-        drawPatch(under);
-        st_.page = Page::Patch;
+        st_.page = Page::Mods;
+        drawMods(under);
+        st_.page = Page::Mods;
         st_.requestImport = st_.requestMiku = st_.requestMikuFiles = false;
         st_.requestRacers = st_.requestMikuSwitch = -1;
         ui_.beginFrame(in_, mode_);
         Ctx c{ui_, painter, v_, st_, art_};
         drawRacerImport(c);
+    } else if (st_.launchMenu) {
+        // Main underneath is inert.
+        Ui inert;
+        inert.beginFrame(FrameInput{}, InputMode::Mouse);
+        Ctx under{inert, painter, v_, st_, art_};
+        drawMain(under);
+        ui_.beginFrame(in_, mode_);
+        Ctx c{ui_, painter, v_, st_, art_};
+        drawLaunchMenu(c);
     } else if (st_.licencesOpen) {
         // The page underneath is inert.
         Ui inert;
@@ -1263,23 +1256,32 @@ void App::frame() {
         Ctx c{ui_, painter, v_, st_, art_};
         switch (st_.page) {
         case Page::Main: drawMain(c); break;
-        case Page::Graphics: drawGraphics(c); break;
-        case Page::Patch: drawPatch(c); break;
+        case Page::Display: drawDisplay(c); break;
+        case Page::Quality: drawQuality(c); break;
+        case Page::Fixes: drawFixes(c); break;
+        case Page::Mods: drawMods(c); break;
         case Page::Controls: drawControls(c); break;
         case Page::Settings: drawSettings(c); break;
         case Page::Bindings: drawBindings(c); break;
+        case Page::Count: break;
         }
     }
     if (ui_.endFrame())
         redraw_ = std::max(redraw_, 1);
-    if (st_.page == Page::Patch && pageAtStart != Page::Patch)
+    if (st_.page == Page::Mods && pageAtStart != Page::Mods)
         refreshOnlineCode();
-    if (st_.page == Page::Graphics && pageAtStart != Page::Graphics)
+    if (st_.page == Page::Display && pageAtStart != Page::Display)
         refreshUpscalers();
 
     // Closing the racer popover gives focus back to the row it came from.
     if (popoverAtStart && !st_.racersPopover()) {
         ui_.setFocus(racersRow(mikuAtStart ? racers::Who::Miku : racers::Who::AvatarMii));
+        redraw_ = std::max(redraw_, 2);
+    }
+
+    // The launch menu takes the focus while it's open, and gives it back to its button.
+    if (menuAtStart != st_.launchMenu) {
+        ui_.setFocus(makeId(st_.launchMenu ? "unpatched" : "launchmenu"));
         redraw_ = std::max(redraw_, 2);
     }
 
@@ -1321,11 +1323,12 @@ void App::applyWindowMode() {
     redraw_ = 2;
 }
 
-void App::launch() {
+void App::launch(bool unpatched) {
+    launchUnpatched_ = unpatched;
     // controllers.xml comes from a scan of what's connected now.
-    if (scanBusy_ || scanDue_ || !scanned_) {
+    if (scanBusy_ || scanDue_ || !scanned_ || st_.fix.busy) {
         launchWaiting_ = true;
-        if (!scanBusy_)
+        if (!scanBusy_ && (scanDue_ || !scanned_))
             scanDue_ = SDL_GetTicks();
         return;
     }
@@ -1333,6 +1336,8 @@ void App::launch() {
     st_.counting = false;
     LaunchRequest req;
     req.gameArgs = opts_.gameArgs;
+    req.unpatched = unpatched;
+    st_.error.clear();
     req.controllersXml = controllersXmlFor(st_.pads, prof_);
     for (const racers::Who who : {racers::Who::AvatarMii, racers::Who::Miku})
         req.racersOn = req.racersOn || racers::racerStatus(prof_.paths.gameDir, who).enabled;
@@ -1352,6 +1357,7 @@ void App::launch() {
     }
     log::write("launch failed: %s", error.c_str());
     st_.error = error;
+    st_.page = Page::Main;  // which shows it
     SDL_ShowWindow(window_);
     redraw_ = 2;
 }
@@ -1379,10 +1385,7 @@ void App::applyRequests() {
         prof_.settings = recommendedFor(prof_, st_.desktop, st_.adapters);
         prof_.prefs = LauncherPrefs{};
         prof_.settingsDirty = prof_.prefsDirty = true;
-        // The patch stays on or off, as that also decides Online.
-        const bool patchOn = prof_.patch.enabled;
         prof_.patch = PatchSettings{};
-        prof_.patch.enabled = patchOn;
         prof_.patchDirty = true;
         if (wasWindowed != prof_.prefs.windowed)
             applyWindowMode();
@@ -1450,16 +1453,12 @@ void App::applyRequests() {
         switchRacers(racers::Who::Miku, st_.requestMikuSwitch == 1);
         st_.requestMikuSwitch = -1;
     }
-    if (st_.requestFix >= 0) {
-        if (!st_.fix.busy && !st_.racersBusy() && !st_.racersImporting())
-            changeFix(st_.requestFix == 1);
-        st_.requestFix = -1;
-    }
-    if (st_.requestLaunch) {
-        st_.requestLaunch = false;
+    if (st_.requestLaunch || st_.requestUnpatched) {
+        const bool unpatched = st_.requestUnpatched;
+        st_.requestLaunch = st_.requestUnpatched = false;
         // Never while the game folder is changing.
-        if (!st_.racersImporting() && !st_.racersPopover() && !st_.fix.busy)
-            launch();
+        if (!st_.racersImporting() && !st_.racersPopover())
+            launch(unpatched);
     }
     if (st_.requestQuit) {
         st_.requestQuit = false;
@@ -1526,6 +1525,9 @@ int App::screenshot() {
         st_.listenChannel = action::Accelerate;
         st_.listenDigital = false;
     }
+    st_.launchMenu = ps.launchMenu;
+    if (ps.noFix)
+        st_.fix.error = "The game folder can't be written to.";
     if (ps.counting) {
         st_.counting = true;
         st_.countdownProgress = 1.0f / 3;

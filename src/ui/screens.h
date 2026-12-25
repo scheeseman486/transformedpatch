@@ -5,18 +5,20 @@
 namespace tl::ui {
 
 void drawMain(Ctx& c);
-void drawGraphics(Ctx& c);
-void drawPatch(Ctx& c);
+// The menu beside LAUNCH, over Main.
+void drawLaunchMenu(Ctx& c);
+void drawDisplay(Ctx& c);
+void drawQuality(Ctx& c);
+void drawFixes(Ctx& c);
+void drawMods(Ctx& c);
 void drawControls(Ctx& c);
 void drawSettings(Ctx& c);
 void drawBindings(Ctx& c);
 // Settings › Licences, over the Settings page.
 void drawLicences(Ctx& c);
-// The racer import's progress and result, over the Patch page.
+// The racer import's progress and result, over the Mods page.
 void drawRacerImport(Ctx& c);
 
-// "1920 × 1080 · High": Launch's subtitle and the Graphics row on Main.
-std::string graphicsSummary(const GameSettings& s);
 const char* languageName(int language);
 
 } // namespace tl::ui

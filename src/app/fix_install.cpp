@@ -34,8 +34,6 @@ constexpr File kFiles[] = {
 constexpr const wchar_t* kLoaderDir = L"TransformedPatch";
 // Older installs: the same loader beside the game, where the game loads it by itself.
 constexpr const wchar_t* kOldLoader = L"d3d9.dll";
-// Also removed: what the patch writes, and the licence from the fix's own zip.
-constexpr const wchar_t* kExtra[] = {L"TransformedFix.log", L"TransformedFix-LICENSE.txt"};
 
 std::wstring at(const std::wstring& dir, const wchar_t* name) { return dir + L"\\" + name; }
 
@@ -59,8 +57,8 @@ struct Undo {
     std::string old;
 };
 
-// Writes every file that's missing or out of date. With `undo`, notes what it replaced.
-std::string writeFiles(const std::wstring& dir, std::vector<Undo>* undo) {
+// Writes every file that's missing or out of date, and notes what it replaced.
+std::string writeFiles(const std::wstring& dir, std::vector<Undo>& undo) {
     const std::wstring loaderDir = at(dir, kLoaderDir);
     if (!CreateDirectoryW(loaderDir.c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
         return kCantWrite;
@@ -76,15 +74,20 @@ std::string writeFiles(const std::wstring& dir, std::vector<Undo>* undo) {
         if (had && old == data)
             continue;
         log::write("fix: writing %s", win::u8(f.name).c_str());
-        if (undo)
-            undo->push_back({path, had, std::move(old)});
+        undo.push_back({path, had, std::move(old)});
         if (!win::writeFileAtomic(path, data))
             return kCantWrite;
     }
     return {};
 }
 
-// After the new loader is in place: the game would otherwise load the old one by itself.
+} // namespace
+
+bool fixInstalled(const std::wstring& dir) {
+    const bool loader = win::fileExists(at(dir, kPatchLoader)) || oldLoaderIsOurs(dir);
+    return loader && win::fileExists(at(dir, L"TransformedFix.asi"));
+}
+
 std::string removeOldLoader(const std::wstring& dir) {
     if (!oldLoaderIsOurs(dir))
         return {};
@@ -92,18 +95,9 @@ std::string removeOldLoader(const std::wstring& dir) {
     return DeleteFileW(at(dir, kOldLoader).c_str()) ? std::string() : kCantWrite;
 }
 
-} // namespace
-
-FixStatus fixStatus(const std::wstring& dir) {
-    FixStatus s;
-    const bool loader = win::fileExists(at(dir, kPatchLoader)) || oldLoaderIsOurs(dir);
-    s.installed = loader && win::fileExists(at(dir, L"TransformedFix.asi"));
-    return s;
-}
-
 std::string installFix(const std::wstring& dir) {
     std::vector<Undo> undo;
-    std::string error = writeFiles(dir, &undo);
+    std::string error = writeFiles(dir, undo);
     if (error.empty())
         error = removeOldLoader(dir);
     if (!error.empty()) {
@@ -118,33 +112,8 @@ std::string installFix(const std::wstring& dir) {
     return error;
 }
 
-std::string updateFix(const std::wstring& dir) {
-    if (!fixStatus(dir).installed)
-        return {};
-    if (std::string error = writeFiles(dir, nullptr); !error.empty())
-        return error;
-    return removeOldLoader(dir);
-}
-
 bool loaderUpdateDue(const std::wstring& dir) {
     return !win::fileExists(at(dir, kPatchLoader)) || oldLoaderIsOurs(dir);
-}
-
-std::string removeFix(const std::wstring& dir) {
-    bool ok = true;
-    auto remove = [&ok](const std::wstring& path) {
-        if (win::fileExists(path) && !DeleteFileW(path.c_str()))
-            ok = false;
-    };
-    // The loaders first, so a fix that's half removed is never loaded.
-    if (oldLoaderIsOurs(dir))
-        remove(at(dir, kOldLoader));
-    for (auto it = std::rbegin(kFiles); it != std::rend(kFiles); ++it)
-        remove(at(dir, it->name));
-    for (const wchar_t* name : kExtra)
-        remove(at(dir, name));
-    RemoveDirectoryW(at(dir, kLoaderDir).c_str());  // only if it's empty
-    return ok ? std::string() : "Some files couldn't be removed. Is the game running?";
 }
 
 } // namespace tl::fix

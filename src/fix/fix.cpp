@@ -24,6 +24,7 @@
 #include "online_play.h"
 #include "pad_icons.h"
 #include "pads.h"
+#include "scaled.h"
 #include "shaders.h"
 #include "upscale.h"
 
@@ -89,6 +90,19 @@ int dlssPreset() {
     return tl::PatchSettings{}.dlssPreset;
 }
 
+// [Graphics] Upscaling likewise, as the share of the screen's width and height that the scene is drawn at.
+float upscalingShare(int upscaler) {
+    wchar_t b[16];
+    GetPrivateProfileStringW(L"Graphics", L"Upscaling", L"Off", b, 16, g_ini);
+    char s[16];
+    for (int i = 0; i < 16; ++i) s[i] = b[i] < 128 ? char(b[i]) : '?';
+    tl::PatchSettings p;
+    p.upscaler = upscaler;
+    p.upscaling = tl::upscalingFromName(s);
+    if (p.upscaling < 0) logf("Upscaling=%s isn't Off, Quality, Balanced or Performance: off", s);
+    return tl::upscalingShare(p);
+}
+
 void loadConfig() {
     cfg.fps = iniInt(L"Display", L"FrameRate", 60);
     if (cfg.fps) cfg.fps = clampi(cfg.fps, 30, 1000);
@@ -123,6 +137,11 @@ void loadConfig() {
     if (const char* why = upscale::missing(upscalers.c_str(), upscale::Method::None, kMethods[cfg.between])) {
         logf("frame generation: off, as %s", why);
         cfg.between = 0;
+    }
+    scaled::want(upscalingShare(cfg.upscaler));
+    if (scaled::share() != 1) {
+        if (cfg.scale != 1) logf("RenderScale: 1 while upscaling");
+        cfg.scale = 1;
     }
     cfg.screenHz = iniInt(L"Debug", L"ScreenHz", 0);
     cfg.motion = iniInt(L"Debug", L"Motion", 0);
@@ -407,6 +426,7 @@ struct SunQuery {
     DWORD seen;
     bool waiting;
     int frames;
+    float share; // of the game's pixels, how many there were to count
 };
 SunQuery g_suns[8]; // one for each view
 int g_sunAsked, g_sunLate;
@@ -432,7 +452,7 @@ DWORD __fastcall sunSeen(BYTE* view, void*, void*, int) {
         g_sunLate++;
         return s.seen;
     }
-    if (hr == S_OK) s.seen = lround(seen / (cfg.scale * cfg.scale)); // supersampling has more pixels to count
+    if (hr == S_OK) s.seen = lround(seen / s.share);
     s.waiting = false;
     return s.seen;
 }
@@ -448,6 +468,7 @@ void __fastcall sunEnd(BYTE* view, void*, void*) {
     s.query->Issue(D3DISSUE_END);
     s.waiting = true;
     s.frames = 0;
+    s.share = cfg.scale * cfg.scale * scaled::pixels();
 }
 
 // ---- Effects. The game builds its sparks, trails and markers in buffers of 48 MB in all, and asks for new ones every
@@ -1066,7 +1087,7 @@ void blurOcclusion(IDirect3DDevice9* dev, UINT lo, UINT n, UINT prims, const voi
     if (have.Width != d.Width || have.Height != d.Height || have.Format != d.Format) {
         drop(g_aoCopySurface);
         drop(g_aoCopy);
-        HRESULT a = dev->CreateTexture(d.Width, d.Height, 1, D3DUSAGE_RENDERTARGET, d.Format, D3DPOOL_DEFAULT, &g_aoCopy, nullptr);
+        HRESULT a = frame::raw.CreateTexture(dev, d.Width, d.Height, 1, D3DUSAGE_RENDERTARGET, d.Format, D3DPOOL_DEFAULT, &g_aoCopy, nullptr);
         if (SUCCEEDED(a)) g_aoCopy->GetSurfaceLevel(0, &g_aoCopySurface);
         HRESULT b = g_aoBlur ? S_OK : frame::raw.CreatePixelShader(dev, kAoBlur, &g_aoBlur);
         logf("occlusion blur %ux%u: %08lx %08lx", d.Width, d.Height, a, b);
@@ -1091,6 +1112,8 @@ void blurOcclusion(IDirect3DDevice9* dev, UINT lo, UINT n, UINT prims, const voi
 HRESULT STDMETHODCALLTYPE DrawIndexedUP(IDirect3DDevice9* dev, D3DPRIMITIVETYPE t, UINT lo, UINT n, UINT prims, const void* idx,
                                         D3DFORMAT f, const void* v, UINT stride) {
     motion::Draw vectors(dev);
+    BYTE room[scaled::kRoom];
+    v = scaled::corners(v, n, stride, room);
     if (frame::swaps()) {
         frame::beforeDraw(dev);
         const HRESULT hr = frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, v, stride);
@@ -1110,11 +1133,13 @@ HRESULT STDMETHODCALLTYPE DrawIndexedUP(IDirect3DDevice9* dev, D3DPRIMITIVETYPE 
     // A half-size pixel's centre is exactly on the edge between full-size depth texels, so which one it reads is up to
     // the GPU's rounding. Move to the middle of one.
     BYTE q[256];
+    UINT w = g_drawW, h = g_drawH;
+    scaled::size(dev, w, h);
     memcpy(q, v, n * stride);
     for (UINT i = 0; i < n; i++) {
         auto p = reinterpret_cast<float*>(q + i * stride);
-        p[2] += 0.5f / g_drawW;
-        p[3] += 0.5f / g_drawH;
+        p[2] += 0.5f / w;
+        p[3] += 0.5f / h;
     }
     HRESULT hr = frame::raw.DrawIndexedUP(dev, t, lo, n, prims, idx, f, q, stride);
     if (ao && SUCCEEDED(hr)) {
@@ -1310,6 +1335,7 @@ HRESULT STDMETHODCALLTYPE Reset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p)
     beforeSwapChain(&mine);
     frame::release();
     motion::release();
+    scaled::release();
     freeShown();
     releaseEffects();
     HRESULT hr = o_Reset(dev, &mine);
@@ -1432,6 +1458,7 @@ void fallBack(IDirect3DDevice9* dev) {
     }
     temporal::want(cfg.temporal && motion::on());
     temporal::mipBias(dev, false);
+    scaled::frame(false);
     logf("anti-aliasing: the game's own from now on");
 }
 
@@ -1454,11 +1481,12 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
         if (cfg.temporal) temporal::want(motion::on());
     }
     if (upscale::active()) {
-        upscale::update(dev, g_drawW, g_drawH, {g_realW, g_realH, g_hdr, cfg.levels.peak});
+        upscale::update(dev, scaled::of(g_drawW), scaled::of(g_drawH), g_drawW, g_drawH, {g_realW, g_realH, g_hdr, cfg.levels.peak});
         if (upscale::gaveUp())
             fallBack(dev);
         else
             temporal::want(motion::on() && upscale::ready());
+        scaled::frame(temporal::on() && upscale::ready());
     }
     if (cfg.ownParticles == 2) contact::leaveOut(cfg.ownContact, *reinterpret_cast<const DWORD*>(0xbc0d54) / 64 % 2);
     motion::markShadows(cfg.smoothShadows && !cfg.ownContact && upscale::generates());
@@ -1487,12 +1515,13 @@ HRESULT STDMETHODCALLTYPE CreateTexture(IDirect3DDevice9* dev, UINT w, UINT h, U
     if (cfg.trace && (u & (D3DUSAGE_RENDERTARGET | D3DUSAGE_DEPTHSTENCIL)))
         logf("target %4ux%-4u levels %u usage %lx format %u (%.4s)", w, h, l, u, f, f > 255 ? (char*)&f : "");
     const HRESULT hr = o_CreateTexture(dev, w, h, l, u, f, p, t, s);
+    if (SUCCEEDED(hr) && scaled::share() != 1) scaled::created(*t, u);
     if (cfg.padIcons && SUCCEEDED(hr)) pad_icons::created(*t, w, h, f, p);
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE SetTexture(IDirect3DDevice9* dev, DWORD stage, IDirect3DBaseTexture9* t) {
-    return frame::raw.SetTexture(dev, stage, pad_icons::pick(dev, t));
+    return frame::raw.SetTexture(dev, stage, scaled::pick(stage, pad_icons::pick(dev, t)));
 }
 
 HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, HWND w, DWORD fl, D3DPRESENT_PARAMETERS* p,
@@ -1510,12 +1539,14 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, H
     auto set = [&](auto& orig, int i, auto fn) { if (auto was = hookVtable(dev, i, fn)) orig = was; };
     frame::attach(dev, [](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); }, logf);
     if (cfg.motion) motion::attach(dev, [](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); });
+    const bool smaller = scaled::share() != 1;
+    if (smaller) scaled::attach(dev, {[](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); }}, logf);
     hookDraws(dev);
     set(o_Reset, 16, Reset);
     set(o_Present, 17, Present);
     if (cfg.aniso > 1 || cfg.upscaler) hookVtable(dev, 69, SetSamplerState);
-    if (cfg.trace || cfg.padIcons) set(o_CreateTexture, 23, CreateTexture);
-    if (cfg.padIcons) hookVtable(dev, 65, SetTexture);
+    if (cfg.trace || cfg.padIcons || smaller) set(o_CreateTexture, 23, CreateTexture);
+    if (cfg.padIcons || smaller) hookVtable(dev, 65, SetTexture);
     setupDevice(dev, mine.BackBufferFormat);
     return hr;
 }
@@ -1591,6 +1622,7 @@ void debugFrame(IDirect3DDevice9* dev, IDirect3DSurface9* back) {
                  "animated %.1f, %.2f new | many at once %.1f, no room %.1f, another camera %.1f, water %.1f, late %.0f, again %.0f: particles %.1f, not placed %.1f; not halfway %.1f, no shader %.1f", c.views / n, c.draws / n, c.masked / n, c.refused / n,
                  c.still / n, c.moved / n, c.byEntity / n, c.none / n, c.skinned / n, c.skinnedNone / n, c.instanced / n, c.full / n, c.otherCamera / n, c.water / n, c.late / n,
                  c.layered / n, c.placed / n, c.notPlaced / n, c.notHalfway / n, c.notLayered / n);
+            if (const scaled::Counts s = scaled::counts(); s.scenes) logf("upscaled, per frame: %.1f scenes, %d in all without FSR or DLSS", s.scenes / n, s.plain);
             const particles::Counts p = particles::counts();
             if (p.sets) logf("particles, per frame: %.1f sets, %.0f of them, %.1f not born yet; %lu sets not as expected", p.sets / n, p.drawn / n, p.unborn / n, p.differs);
         }

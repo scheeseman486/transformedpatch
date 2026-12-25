@@ -33,6 +33,8 @@ bool readFile(const std::wstring& path, std::string& out);
 // leaves the game a half-written config.
 bool writeFileAtomic(const std::wstring& path, std::string_view data);
 bool copyFile(const std::wstring& from, const std::wstring& to);
+// A program file's version, "310.9.16" (a fourth part only if it isn't 0), or "".
+std::string fileVersion(const std::wstring& path);
 std::wstring dirOf(const std::wstring& path);
 std::wstring envVar(const wchar_t* name);
 

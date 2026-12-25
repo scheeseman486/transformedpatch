@@ -49,6 +49,7 @@ add_library(tl_core STATIC
   src/core/ini.cpp
   src/core/prefs.cpp
   src/core/patch_settings.cpp
+  src/core/quality.cpp
   src/core/cmdline.cpp
   src/core/options.cpp
   src/core/gamepad_db.cpp
@@ -76,7 +77,7 @@ set(fx "${CMAKE_SOURCE_DIR}/src/fix")
 add_library(fix_loader SHARED src/fix/loader.cpp src/fix/loader.def)
 set_target_properties(fix_loader PROPERTIES OUTPUT_NAME d3d9)
 # The launcher's own pad recognition goes into the fix too, so both see a pad the same way.
-add_library(fix SHARED src/fix/fix.cpp src/fix/frame.cpp src/fix/motion.cpp src/fix/motion_shaders.cpp src/fix/particles.cpp src/fix/water.cpp src/fix/temporal.cpp src/fix/contact.cpp src/fix/upscale.cpp src/fix/hdr.cpp src/fix/display_page.cpp src/fix/online_play.cpp src/fix/content_id.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
+add_library(fix SHARED src/fix/fix.cpp src/fix/frame.cpp src/fix/motion.cpp src/fix/motion_shaders.cpp src/fix/particles.cpp src/fix/water.cpp src/fix/temporal.cpp src/fix/scaled.cpp src/fix/contact.cpp src/fix/upscale.cpp src/fix/hdr.cpp src/fix/display_page.cpp src/fix/online_play.cpp src/fix/content_id.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
   src/core/pad_identity.cpp src/core/patch_settings.cpp src/platform/steam_pads.cpp src/support/nothrow.cpp
   "${CMAKE_BINARY_DIR}/generated/shaders.h")
 set_target_properties(fix PROPERTIES OUTPUT_NAME TransformedFix SUFFIX ".asi")
@@ -118,7 +119,7 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/shaders.h"
     kBoxShader "${fx}/box.hlsl" 0 kShadowPlain "${fx}/shadow.hlsl" 0 kShadowBlend "${fx}/shadow.hlsl" 1
     kShadowLast "${fx}/shadow.hlsl" 2 kShadowWater "${fx}/shadow.hlsl" 3 kAoBlur "${fx}/aoblur.hlsl" 0
     kView "${fx}/view.hlsl" 0 kExposure "${fx}/exposure.hlsl" 0 kMotionView "${fx}/motion_view.hlsl" 0
-    kTemporal "${fx}/temporal.hlsl" 0 kTemporalLight "${fx}/temporal_light.hlsl" 0 kTemporalGlow "${fx}/temporal_light.hlsl" 1 kCopy "${fx}/copy.hlsl" 0 kWas "${fx}/was.hlsl" 0 kMovers "${fx}/was.hlsl" 1
+    kTemporal "${fx}/temporal.hlsl" 0 kTemporalLight "${fx}/temporal_light.hlsl" 0 kTemporalGlow "${fx}/temporal_light.hlsl" 1 kCopy "${fx}/copy.hlsl" 0 kWas "${fx}/was.hlsl" 0 kMovers "${fx}/was.hlsl" 1 kDepthUp "${fx}/depth_up.hlsl" 0
     kContact "${fx}/contact.hlsl" 0 kContactBlur "${fx}/contact.hlsl" 1 kContactWay "${fx}/contact.hlsl" 2 kContactOff "${fx}/contact.hlsl" 3 kContactOn "${fx}/contact.hlsl" 4 kContactBelow "${fx}/contact.hlsl" 10 kContactGround "${fx}/contact.hlsl" 11 kContactFound "${fx}/contact.hlsl" 9 kContactSun "${fx}/contact.hlsl" 5 kContactMoving "${fx}/contact.hlsl" 6 kContactMask "${fx}/contact.hlsl" 7 kContactLeft "${fx}/contact.hlsl" 8 kContactEarly "${fx}/contact.hlsl" 12
     kHdrCurve "${fx}/hdr_curve.hlsl" 0 kHdrPicture "${fx}/hdr_interface.hlsl" 0 kHdrFlat "${fx}/hdr_interface.hlsl" 1
     kHdrOut "${fx}/hdr_out.hlsl" 0 kHdrView "${fx}/hdr_out.hlsl" 1 kHdrMeasure "${fx}/hdr_out.hlsl" 2 kHdrMeasure2 "${fx}/hdr_out.hlsl" 3
@@ -126,7 +127,7 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/shaders.h"
   COMMAND ${CMAKE_COMMAND} -E rename generated/shaders.tmp generated/shaders.h
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
   DEPENDS compile_shader "${fx}/box.hlsl" "${fx}/shadow.hlsl" "${fx}/aoblur.hlsl" "${fx}/view.hlsl" "${fx}/exposure.hlsl" "${fx}/motion_view.hlsl"
-    "${fx}/temporal.hlsl" "${fx}/temporal_light.hlsl" "${fx}/copy.hlsl" "${fx}/was.hlsl" "${fx}/contact.hlsl"
+    "${fx}/temporal.hlsl" "${fx}/temporal_light.hlsl" "${fx}/copy.hlsl" "${fx}/was.hlsl" "${fx}/depth_up.hlsl" "${fx}/contact.hlsl"
     "${fx}/hdr_curve.hlsl" "${fx}/hdr_interface.hlsl" "${fx}/hdr_out.hlsl" "${fx}/hdr_portal.hlsl"
   COMMENT "Compiling the fix's shaders"
   VERBATIM)
@@ -162,7 +163,7 @@ add_library(tl_win STATIC
 target_include_directories(tl_win PUBLIC src)
 target_compile_definitions(tl_win PUBLIC UNICODE _UNICODE TL_VERSION="${TL_VERSION}")
 target_compile_options(tl_win PRIVATE -Wall -Wextra -Wshadow)
-target_link_libraries(tl_win PUBLIC tl_core tl_freetype winhttp shell32 advapi32 ole32 oleaut32 wbemuuid)
+target_link_libraries(tl_win PUBLIC tl_core tl_freetype winhttp version shell32 advapi32 ole32 oleaut32 wbemuuid)
 
 # The Avatar and Mii racers, converted from the user's own Xbox 360 disc (docs/PLAN.md §6).
 # SSE2 doubles without fused multiply-add, so the arithmetic rounds as the reference tools do.
@@ -193,9 +194,11 @@ add_library(tl_ui STATIC
   src/ui/pads.cpp
   src/ui/screen_bindings.cpp
   src/ui/screen_controls.cpp
-  src/ui/screen_graphics.cpp
+  src/ui/screen_display.cpp
+  src/ui/screen_fixes.cpp
   src/ui/screen_main.cpp
-  src/ui/screen_patch.cpp
+  src/ui/screen_mods.cpp
+  src/ui/screen_quality.cpp
   src/ui/screen_settings.cpp
   src/ui/theme.cpp
   src/ui/ui.cpp
@@ -298,6 +301,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
     tests/test_ui_logic.cpp
     tests/test_racers.cpp
     tests/test_fix_install.cpp
+    tests/test_quality.cpp
     tests/test_content_id.cpp
     src/ui/icons.cpp
     src/ui/nav.cpp

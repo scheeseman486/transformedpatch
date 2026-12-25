@@ -19,7 +19,11 @@ enum class Icon {
     Gamepad,
     Play,  // filled
     Lock,
-    Bolt,
+    Shield,
+    Picture,
+    Layers,
+    Menu,
+    PlayOutline,
     Count
 };
 
@@ -28,7 +32,7 @@ struct Polyline {
     bool closed = false;
 };
 
-// Flattens SVG path data (M L H V A Z, absolute and relative) into polylines.
+// Flattens SVG path data (M L H V C A Z, absolute and relative) into polylines.
 std::vector<Polyline> parseSvgPath(const char* d);
 
 const std::vector<Polyline>& iconPaths(Icon icon);

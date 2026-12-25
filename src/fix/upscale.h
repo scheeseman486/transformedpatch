@@ -6,6 +6,7 @@
 #include <d3d9.h>
 #include "contact.h"
 #include "frame.h"
+#include "temporal.h"
 
 namespace upscale {
 
@@ -20,13 +21,13 @@ void debugPicture(bool on); // the vendor's own, in place of the result
 Method wanted();           // for the antialiasing
 bool active();             // either
 
-// Once a frame, between frames. `w`, `h`: what the game draws at.
+// Once a frame, between frames. `w`, `h`: what the scene is drawn at, `toW`, `toH`: what the game shows it at.
 struct Output { // the finished picture
     UINT w, h;
     bool hdr;      // HDR10
     float nits;    // the screen's brightest
 };
-void update(IDirect3DDevice9* dev, UINT w, UINT h, const Output& o);
+void update(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Output& o);
 bool ready(); // the helper is there
 bool gaveUp(); // it failed or ended, and won't be started again for what is wanted
 bool generates(); // frames, as far as the last one tells: not in split-screen
@@ -37,16 +38,18 @@ struct Camera {
 };
 struct Frame {
     int view; // which of the frame's, from 0
-    IDirect3DTexture9 *colour, *motion, *depth; // the result goes back to `colour`
+    IDirect3DTexture9 *colour, *result, *motion, *depth; // the result may go back to `colour`, or be larger
     UINT w, h;
-    float jitterX, jitterY; // how far the picture is moved: pixels, right and down
+    temporal::Shift shift; // how far the picture is moved
     bool follows; // the same view was drawn a frame ago
     Camera camera;
 };
-// Right after the game's occlusion draw, for frame generation. `colour` isn't needed.
+// Right after the game's occlusion draw, for frame generation. `colour` and `result` aren't needed.
 void occlusion(IDirect3DDevice9* dev, const Frame& f, const contact::Quad& q, bool blurred);
 // Between two draws. False: the picture is as it was, though frame generation may have got what it needs.
 bool run(IDirect3DDevice9* dev, const Frame& f);
+// Then, once the game's own pictures are back in place (scaled::finish): the scene as it now is.
+void finished(IDirect3DDevice9* dev, IDirect3DTexture9* scene);
 
 // Frame generation: makes the picture halfway between the last finished one and this one. False: there is none to show, as in
 // menus, split-screen, and after a cut or a teleport. Call it for every frame.

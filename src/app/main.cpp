@@ -95,7 +95,7 @@ int runUiCommand(const tl::Options& opts) {
     return rc;
 }
 
-// --launch: no window. Writes the configs and starts the game.
+// --launch and --launch-unpatched: no window. Writes the configs and starts the game.
 int runLaunch(const tl::Options& opts) {
     const tl::Paths paths = tl::findPaths(opts.gameDir);
     openLog(paths);
@@ -106,6 +106,7 @@ int runLaunch(const tl::Options& opts) {
     }
     tl::LaunchRequest req;
     req.gameArgs = opts.gameArgs;
+    req.unpatched = opts.unpatched;
     req.controllersXml = controllersNow(profile);
     for (const tl::racers::Who who : {tl::racers::Who::AvatarMii, tl::racers::Who::Miku})
         req.racersOn = req.racersOn || tl::racers::racerStatus(paths.gameDir, who).enabled;

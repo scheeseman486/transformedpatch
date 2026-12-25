@@ -1,5 +1,6 @@
 #include "temporal.h"
 
+#include "scaled.h"
 #include "shaders.h"
 #include "upscale.h"
 
@@ -17,7 +18,9 @@ DWORD frameNumber() { return *reinterpret_cast<const DWORD*>(0xbc0d54); }
 
 // ---------------------------------------------------------------- the camera
 
-constexpr int kSteps = 8, kViews = 4;
+constexpr int kViews = 4;
+// Places for the camera, one after the other: 8 for each pixel shown, as AMD and Nvidia have it.
+int steps() { return scaled::on() ? int(ceilf(8 / (scaled::share() * scaled::share()) - 0.01f)) : 8; }
 
 float halton(int i, int base) { // evenly spread from the first few on
     float f = 1, r = 0;
@@ -41,7 +44,8 @@ DWORD g_frame;
 struct History {
     frame::Picture pictures[2]; // the antialiased scene
     frame::Picture light[2];    // its true light, a quarter of the size
-    UINT w, h;
+    UINT w, h;       // as drawn
+    UINT toW, toH;   // as shown: larger while scaled.h is on
     int now;
     const void* scene; // the game's picture. Only compared
     DWORD frame; // when it was last added to
@@ -66,11 +70,14 @@ void __cdecl setProjection(BYTE* renderer, const float* projection) {
         memcpy(g_lenses[g_solid].view, view, sizeof g_lenses[0].view);
         memcpy(g_lenses[g_solid].projection, projection, sizeof g_lenses[0].projection);
         const History& h = g_history[g_solid++];
-        if (h.w && h.frame + 1 == now && g_movedCount < kViews) {
+        if (h.w && h.frame + 1 == now && (h.w != h.toW) == scaled::on() && g_movedCount < kViews) {
             Moved& m = g_moved[g_movedCount++];
             memcpy(m.view, view, sizeof m.view);
-            const int i = now % kSteps + 1;
-            m.shift = {(halton(i, 2) - 0.5f) * 2 / h.w, (halton(i, 3) - 0.5f) * 2 / h.h};
+            const int i = now % steps() + 1;
+            const float x = halton(i, 2) - 0.5f, y = halton(i, 3) - 0.5f;
+            // Direct3D 9 has a pixel's middle on its corner, which is somewhere else for larger ones. The second part puts the
+            // enlarged scene where the game would have drawn it.
+            m.shift = {x * 2 / h.w + (1.f / h.toW - 1.f / h.w), y * 2 / h.h - (1.f / h.toH - 1.f / h.h), x, -y};
         }
     }
     for (int i = 0; i < g_movedCount; i++) {
@@ -124,7 +131,7 @@ void free(History& h) {
 void occlusion(IDirect3DDevice9* dev, const Scene& scene, const contact::Quad& q, bool blurred) {
     D3DSURFACE_DESC d;
     if (!g_on || !upscale::active() || scene.view < 0 || scene.view >= kViews || !scene.motion || FAILED(scene.motion->GetLevelDesc(0, &d))) return;
-    upscale::occlusion(dev, {scene.view, nullptr, scene.motion, scene.depth, d.Width, d.Height, scene.shift.x * d.Width / 2, scene.shift.y * d.Height / -2, scene.follows, camera(g_lenses[scene.view])}, q, blurred);
+    upscale::occlusion(dev, {scene.view, nullptr, nullptr, scene.motion, scene.depth, d.Width, d.Height, scene.shift, scene.follows, camera(g_lenses[scene.view])}, q, blurred);
 }
 
 IDirect3DTexture9* textureOf(IDirect3DSurface9* s) {
@@ -167,11 +174,19 @@ void resolve(IDirect3DDevice9* dev, const Scene& scene) {
         static bool said;
         if (!said) g_log("upscaler: view %ux%u format %d, near %g, far %g, fov %g, aspect %g, at %g %g %g", d.Width, d.Height, d.Format, eye.nearest, eye.farthest, eye.fov, eye.aspect, eye.at[0], eye.at[1], eye.at[2]);
         said = true;
-        if (d.Format == D3DFMT_A16B16G16R16F && upscale::run(dev, {scene.view, colour, scene.motion, distance, d.Width, d.Height, scene.shift.x * d.Width / 2, scene.shift.y * d.Height / -2, scene.follows, eye})) {
+        IDirect3DTexture9* const whole = scaled::game(colour); // the game's own, which the result goes to
+        const float across = float(d.Width), down = float(d.Height);
+        const bool done = d.Format == D3DFMT_A16B16G16R16F && upscale::run(dev, {scene.view, colour, whole, scene.motion, distance, d.Width, d.Height, scene.shift, scene.follows, eye});
+        if (done) {
             h.w = d.Width;
             h.h = d.Height;
+            whole->GetLevelDesc(0, &d);
+            h.toW = d.Width;
+            h.toH = d.Height;
             h.frame = frameNumber();
         }
+        scaled::finish(dev, done, scene.shift.jitterX / across, scene.shift.jitterY / down);
+        upscale::finished(dev, whole);
         frame::drop(colour);
         frame::drop(target);
         return;
@@ -187,14 +202,14 @@ void resolve(IDirect3DDevice9* dev, const Scene& scene) {
         for (auto& p : h.pictures) ok = ok && SUCCEEDED(p.make(dev, d.Width, d.Height, D3DFMT_A16B16G16R16F));
         for (auto& p : h.light) ok = ok && SUCCEEDED(p.make(dev, d.Width / 4, d.Height / 4, D3DFMT_A16B16G16R16F));
         g_log("antialiasing: view %d, %ux%u: %s", scene.view, d.Width, d.Height, ok ? "ok" : "FAILED");
-        if (ok) h.w = d.Width, h.h = d.Height;
+        if (ok) h.w = h.toW = d.Width, h.h = h.toH = d.Height;
     }
     if (colour && distance && g_shader && h.w) {
         const DWORD now = frameNumber();
         const float W = float(h.w), H = float(h.h);
         const bool known = scene.follows && h.frame + 1 == now;
         const frame::Picture &from = h.pictures[h.now], &to = h.pictures[1 - h.now];
-        const float c[16] = {W, H, 1 / W, 1 / H, scene.shift.x * W / 2, scene.shift.y * H / -2, known ? 1.f : 0.f, 0.1f, frame::wants().hdr ? 4.f : 1.f};
+        const float c[16] = {W, H, 1 / W, 1 / H, scene.shift.jitterX, scene.shift.jitterY, known ? 1.f : 0.f, 0.1f, frame::wants().hdr ? 4.f : 1.f};
         frame::pass(dev, to.surface, g_shader, {colour, scene.motion, distance, from.texture, frame::exposure()}, c, true, nullptr, 1 << 3);
         frame::pass(dev, h.light[1 - h.now].surface, g_light, {colour, scene.motion, h.light[h.now].texture}, c, true, nullptr, 1 | 1 << 2);
         dev->StretchRect(to.surface, nullptr, target, nullptr, D3DTEXF_NONE);
@@ -224,7 +239,7 @@ void glow(IDirect3DDevice9* dev) {
 void wantMipBias(float bias) { g_wantBias = bias; }
 
 void mipBias(IDirect3DDevice9* dev, bool scene) {
-    const float b = scene && g_on && upscale::wanted() != upscale::Method::None ? g_wantBias : 0;
+    const float b = scene && g_on && upscale::wanted() != upscale::Method::None ? g_wantBias + scaled::bias() : 0;
     if (b == g_bias) return;
     g_bias = b;
     for (DWORD i = 0; i < 16; i++) setBias(dev, i);

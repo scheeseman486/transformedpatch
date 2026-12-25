@@ -23,7 +23,7 @@ Profile loadProfile(const Paths& paths) {
     } else if (!text.empty()) {
         log::write("settings.xml unreadable; using defaults");
     }
-    p.patchInstalled = fix::fixStatus(paths.gameDir).installed;
+    p.patchInstalled = fix::fixInstalled(paths.gameDir);
     if (p.patchInstalled && win::readFile(paths.patchIni(), text))
         p.patch = readPatchSettings(text);
     p.patchSaved = p.patch;
@@ -51,6 +51,26 @@ GameSettings recommendedFor(const Profile& p, DisplayMode desktop, const std::ve
         in.adapter = p.settings.adapter;
     }
     return recommendedSettings(in);
+}
+
+void adoptPatch(Profile& p) {
+    p.patchInstalled = fix::fixInstalled(p.paths.gameDir);
+    std::string text;
+    if (!p.patchInstalled || !win::readFile(p.paths.patchIni(), text))
+        return;
+    p.patchSaved = readPatchSettings(text);
+    if (!p.patchDirty)
+        p.patch = p.patchSaved;
+    p.patch.enabled = true;
+    p.patchDirty = !(p.patch == p.patchSaved);
+}
+
+std::string installPatch(Profile& p) {
+    std::string error = fix::installFix(p.paths.gameDir);
+    if (!error.empty())
+        log::write("fix: %s", error.c_str());
+    adoptPatch(p);
+    return error;
 }
 
 void applyFirstRun(Profile& p, DisplayMode desktop, const std::vector<Adapter>& adapters) {

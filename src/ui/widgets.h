@@ -3,6 +3,7 @@
 
 #include "ui/state.h"
 
+#include <cmath>
 #include <span>
 #include <string_view>
 
@@ -29,6 +30,18 @@ int stepperRow(Ctx& c, Id id, Rect r, std::string_view label, std::string_view v
 // are greyed out and can't be chosen; the selection may still be one of them.
 int optionRow(Ctx& c, Id id, Rect r, std::string_view label, std::span<const char* const> options,
               int selected, float padX = 16, unsigned unavailable = 0);
+// The same over a list of values. A value set by hand that isn't in the list shows as the nearest
+// one, and is only replaced when the row is changed.
+template <class T, std::size_t N>
+void valueRow(Ctx& c, Id id, Rect r, std::string_view label, const char* const (&names)[N], const T (&values)[N], T& v) {
+    int cur = 0;
+    for (int i = 1; i < static_cast<int>(N); ++i)
+        if (std::abs(values[i] - v) < std::abs(values[cur] - v))
+            cur = i;
+    const int sel = optionRow(c, id, r, label, names, cur, 14);
+    if (sel != cur)
+        v = values[sel];
+}
 // Row with a switch. Returns the new value.
 bool switchRow(Ctx& c, Id id, Rect r, std::string_view label, bool on);
 // Row with an action on the right, e.g. "Import from disc ›". Returns true when chosen.
@@ -37,6 +50,11 @@ bool actionRow(Ctx& c, Id id, Rect r, std::string_view label, std::string_view a
 int actionRow2(Ctx& c, const Id (&ids)[2], Rect r, std::string_view label, const char* const (&actions)[2]);
 // A read-only row (dashed border) with a value, e.g. the locked refresh rate.
 void lockedRow(Ctx& c, Rect r, std::string_view label, std::string_view value);
+
+// A line under a row, 8 below it.
+void rowNote(Ctx& c, float x, float rowBottom, std::string_view text);
+// A yellow box with a warning, 52 high.
+void warnBox(Ctx& c, Rect r, std::string_view text);
 
 // "DISPLAY" with the red bar.
 void sectionHead(Ctx& c, float x, float y, std::string_view text);
@@ -47,6 +65,9 @@ void chip(Ctx& c, Rect r, int player, std::string_view name, bool warn, bool hov
 // Level-1 and level-2 page header: Back, the small logo, a divider and the title.
 // Returns true if Back was activated.
 bool pageHeader(Ctx& c, std::string_view title, bool tabs);
+
+// The left of two columns, 40 apart.
+float leftColumn(const Viewport& v);
 
 // The bottom hint bar (gamepad mode only).
 struct Hint {

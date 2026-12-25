@@ -2,7 +2,7 @@ Transformed Fix for Sonic & All-Stars Racing Transformed (Steam)
 
 Install
   Copy everything here into the folder with ASN_App_PcDx9_Final.exe.
-  Settings are in TransformedFix.ini, or on the Patch page of Transformed Launcher.
+  Settings are in TransformedFix.ini, or on the pages of Transformed Launcher.
   On Linux, Proton needs no launch options, except for HDR.
 
 Remove
@@ -27,10 +27,10 @@ Online
   Off by default while the fix is on: playing on VAC servers with a changed game risks a VAC ban.
   Enabled=1 under [Online] lets you play others who have the fix, away from VAC. New and little tested.
   Everyone needs the same version of the fix and the same added racers and tracks: compare the match
-  code on Transformed Launcher's Patch page, or the "tag" line in TransformedFix.log. The frame rate is 60
+  code on Transformed Launcher's Mods page, or the "tag" line in TransformedFix.log. The frame rate is 60
   online and returns to your setting afterwards.
-  To play everyone else, switch the fix off (Enabled=0 under [Patch]), and the Avatar and Mii racers
-  too if you added them with Transformed Launcher.
+  To play everyone else, turn off any racers you added in Transformed Launcher, then choose Launch unpatched
+  in the menu beside its Launch button. Without the launcher, set Enabled=0 under [Patch].
 
 If something goes wrong
   See TransformedFix.log beside the game.

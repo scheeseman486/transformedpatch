@@ -1,88 +1,25 @@
-// Patch (docs/PLAN.md §6): Transformed Fix, installed from the exe, its switch and settings,
-// and the extra racers.
+// Mods (docs/PLAN.md §6, mockup R5): the extra racers, and online play among players of the patch.
 
 #include "ui/screens.h"
 #include "ui/widgets.h"
 
-#include <SDL3/SDL_timer.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <vector>
 
 namespace tl::ui {
 
 namespace {
 
-// An option row over a list of values. A value set by hand that isn't in the list shows as
-// the nearest one, and is only replaced when the row is changed.
-template <class T, std::size_t N>
-void valueRow(Ctx& c, Id id, Rect r, const char* label, const char* const (&names)[N], const T (&values)[N], T& v) {
-    int cur = 0;
-    for (int i = 1; i < static_cast<int>(N); ++i)
-        if (std::abs(values[i] - v) < std::abs(values[cur] - v))
-            cur = i;
-    const int sel = optionRow(c, id, r, label, names, cur, 14);
-    if (sel != cur)
-        v = values[sel];
-}
-
-std::string rateName(int fps) { return fps ? std::to_string(fps) + " FPS" : "Unlimited"; }
-
-void warnBox(Ctx& c, Rect r, std::string_view text) {
-    c.p.box(r, col::WarnFill, col::WarnEdge, 12, 1);
-    c.p.icon(Icon::Warning, r.x + 16, r.cy() - 11, 22, col::WarnIcon, 2);
-    c.p.text(Font::SemiBold, 16, r.x + 50, r.y, col::WarnText, text, 0, r.h);
-}
-
-// Transformed Fix: Install while it's missing. Remove is offered only while the patch is
-// switched off, and asks for a second press within 4 s. Returns the y below the row and any
-// error; `focusable` says whether the row can take the focus.
-float fixRow(Ctx& c, float x, float y, float w, bool installed, bool& focusable) {
-    AppState& st = c.st;
-    FixView& f = st.fix;
-    static constexpr const char* kLabel = "Transformed Fix";
-    static Uint64 armedAt = 0;
-    const Rect row{x, y, w, 60};
-    focusable = false;
-    if (f.busy) {
-        lockedRow(c, row, kLabel, installed ? "Removing\xE2\x80\xA6" : "Installing\xE2\x80\xA6");
-    } else if (!installed && f.blocked) {
-        lockedRow(c, row, kLabel, "Another d3d9.dll is in the way");
-    } else {
-        focusable = true;
-        const bool armed = installed && armedAt && SDL_GetTicks() - armedAt < 4000;
-        const char* action = !installed ? "Install" : armed ? "Press again to remove" : "Remove";
-        if (actionRow(c, makeId("fix"), row, kLabel, action)) {
-            if (!installed) {
-                st.requestFix = 1;
-            } else if (armed) {
-                st.requestFix = 0;
-                armedAt = 0;
-            } else {
-                armedAt = SDL_GetTicks();
-            }
-        }
-    }
-    y += 70;
-    if (!f.error.empty()) {
-        warnBox(c, {x, y, w, 52}, f.error);
-        y += 62;
-    }
-    return y;
-}
-
 // One set of extra racers: an action to get them, then a switch. Returns the y below. The
-// character grid plugin they need is loaded by the patch's loader, on or off, and blocks online
-// play while it's there, unless the patch allows it among its own players. `getFiles`: a second
-// way to get them, with an action of its own, or null.
-float racerRow(Ctx& c, float x, float y, float w, bool patchInstalled, RacersView& r, const char* id, const char* label,
+// character grid plugin they need is loaded by the patch's loader. `getFiles`: a second way to get
+// them, with an action of its own, or null.
+float racerRow(Ctx& c, float x, float y, float w, RacersView& r, const char* id, const char* label,
                const char* action, const char* hint, bool& get, int& turn, bool* getFiles = nullptr) {
     const Rect row{x, y, w, 60};
     if (!r.known) {
         lockedRow(c, row, label, "Checking\xE2\x80\xA6");
-    } else if (r.installed && (patchInstalled || r.enabled)) {
+    } else if (r.installed) {
         const bool v = switchRow(c, makeId(id), row, label, r.enabled);
         if (v != r.enabled && !r.busy) {
             r.enabled = v;
@@ -90,8 +27,6 @@ float racerRow(Ctx& c, float x, float y, float w, bool patchInstalled, RacersVie
             r.error.clear();
             turn = v ? 1 : 0;
         }
-    } else if (!patchInstalled) {
-        lockedRow(c, row, label, "Needs the patch");
     } else {
         if (getFiles) {
             const int i = actionRow2(c, {makeId(id), makeId("mikufiles")}, row, label, {action, "Install from zip files"});
@@ -100,7 +35,7 @@ float racerRow(Ctx& c, float x, float y, float w, bool patchInstalled, RacersVie
         } else if (actionRow(c, makeId(id), row, label, action)) {
             get = true;
         }
-        c.p.text(Font::Medium, 15, x + 4, y + 60 + 8, col::Muted, hint, 0, 20);
+        rowNote(c, x, y + 60, hint);
         y += 28;
     }
     y += 70;
@@ -110,21 +45,6 @@ float racerRow(Ctx& c, float x, float y, float w, bool patchInstalled, RacersVie
     }
     return y;
 }
-
-void racersSection(Ctx& c, float x, float y, float w, bool patchInstalled) {
-    AppState& st = c.st;
-    sectionHead(c, x, y, "RACERS");
-    y += 24 + 6 + 10;
-    y = racerRow(c, x, y, w, patchInstalled, st.racers, "racers", "Avatar and Mii racers", "Import from disc",
-                 "From your own copy of the Xbox 360 game (.iso)", st.requestImport, st.requestRacers);
-    racerRow(c, x, y, w, patchInstalled, st.miku, "miku", "Hatsune Miku", "Download and install",
-             "Mod by Aucratic and TheLightning, 251 MB from GameBanana", st.requestMiku, st.requestMikuSwitch,
-             &st.requestMikuFiles);
-}
-
-} // namespace
-
-namespace {
 
 // Who made the mods, with their pages on GameBanana, and what the files are called there
 // (kMikuModel and kMikuVoice in racers/miku.cpp).
@@ -330,144 +250,44 @@ void drawRacerImport(Ctx& c) {
     }
 }
 
-void drawPatch(Ctx& c) {
+void drawMods(Ctx& c) {
     AppState& st = c.st;
     Profile& prof = *st.profile;
     PatchSettings& s = prof.patch;
+    const PatchSettings before = s;
     const Viewport& v = c.v;
 
-    if (pageHeader(c, "PATCH", true) || c.ui.input().back)
+    if (pageHeader(c, "MODS", true) || c.ui.input().back)
         st.page = Page::Main;
 
-    static const Hint kHints[] = {{Btn::Dpad, "Navigate"}, {Btn::South, "Change"}, {Btn::East, "Back"},
-                                  {Btn::LB, "Pages", true, Btn::RB}, {Btn::Menu, "Launch"}};
-
-    const float top = metric::TopPad + 72 + 44;
-    const float colL = std::round((v.contentW - 40) * 0.4634f);
-    float x = v.left, y = top;
-    sectionHead(c, x, y, "RUNTIME PATCH");
+    const float x = v.left, w = leftColumn(v);
+    float y = metric::TopPad + 72 + 44;
+    sectionHead(c, x, y, "RACERS");
     y += 24 + 6 + 10;
-    if (!prof.patchInstalled) {
-        bool focusable = false;
-        y = fixRow(c, x, y, colL, false, focusable);
-        if (focusable)
-            c.ui.setDefaultFocus(makeId("fix"));
-        racersSection(c, x, y + 14, colL, false);
-        hintBar(c, kHints);
-        return;
-    }
-    const PatchSettings before = s;
-    s.enabled = switchRow(c, makeId("patch"), {x, y, colL, 60}, "Enable patch", s.enabled);
-    c.ui.setDefaultFocus(makeId("patch"));
-    y += 70;
-    if (s.enabled) {
-        s.online = switchRow(c, makeId("online"), {x, y, colL, 60}, "Enable patched online play (no VAC)", s.online);
-        y += 70;
-        if (s.online) {
-            // Hidden while the racers are being switched: they change it.
-            const std::string& code = c.st.onlineCode;
-            c.p.text(Font::Medium, 15, x + 4, y - 2, col::Muted,
-                     c.st.racersBusy() ? "Match code: \xE2\x80\xA6"
-                     : c.st.onlineUnreadable ? "Online is off: some game files couldn't be read"
-                     : code.empty() ? "Match code: \xE2\x80\xA6" : "Match code: " + code + ". Must be the same for everyone.", 0, 20);
-            y += 28;
-        }
-        y += 14;
-    } else {
-        // Read before switching it on. The racers' grid plugin blocks online too, and only the
-        // patch lifts that (src/fix/block_online.h).
-        warnBox(c, {x, y, colL, 52}, c.st.racers.enabled || c.st.miku.enabled ? "Online is disabled while the racers are on"
-                                     : s.online          ? "With the patch on, Online is patched players only"
-                                                         : "Enabling the patch disables Online");
-        y += 62 + 14;
-    }
-
-    const float xr = v.left + colL + 40, wr = v.right - xr;
-    if (!s.enabled) {
-        bool focusable = false;
-        y = fixRow(c, x, y, colL, true, focusable);
-        racersSection(c, x, y + 14, colL, true);
-        if (!(s == before))
-            prof.patchDirty = true;
-        hintBar(c, kHints);
-        return;
-    }
-
-    sectionHead(c, x, y, "DISPLAY");
-    y += 24 + 6 + 10;
-    {
-        std::vector<int> rates = {60, 75, 90, 120, 144, 165, 240, 0};
-        auto it = std::find(rates.begin(), rates.end(), s.frameRate);
-        if (it == rates.end())  // set by hand
-            it = rates.insert(std::find_if(rates.begin(), rates.end(), [&](int r) { return r == 0 || r > s.frameRate; }),
-                              s.frameRate);
-        const int i = static_cast<int>(it - rates.begin());
-        const int d = stepperRow(c, makeId("framerate"), {x, y, colL, 60}, "Frame rate", rateName(s.frameRate), 150);
-        s.frameRate = rates[static_cast<std::size_t>(std::clamp(i + d, 0, static_cast<int>(rates.size()) - 1))];
-    }
-    y += 70;
-    {
-        static const char* const kNames[] = {"Off", "1.5\xC3\x97", "2\xC3\x97", "3\xC3\x97", "4\xC3\x97"};
-        static const float kValues[] = {1, 1.5f, 2, 3, 4};
-        valueRow(c, makeId("scale"), {x, y, colL, 60}, "Supersampling", kNames, kValues, s.renderScale);
-    }
-    y += 70;
-    s.dpiAware = switchRow(c, makeId("dpi"), {x, y, colL, 60}, "Ignore Windows scaling", s.dpiAware);
-    y += 70;
-    s.hdr = switchRow(c, makeId("hdr"), {x, y, colL, 60}, "HDR", s.hdr);
-    y += 70;
-    if (s.hdr) {
-        c.p.text(Font::Medium, 15, x + 4, y - 2, col::Muted, "Set brightness in the game, under Display Options", 0, 20);
-        y += 28;
-    }
+    y = racerRow(c, x, y, w, st.racers, "racers", "Avatar and Mii racers", "Import from disc",
+                 "From your own copy of the Xbox 360 game (.iso)", st.requestImport, st.requestRacers);
+    y = racerRow(c, x, y, w, st.miku, "miku", "Hatsune Miku", "Download and install",
+                 "Mod by Aucratic and TheLightning, 251 MB from GameBanana", st.requestMiku, st.requestMikuSwitch,
+                 &st.requestMikuFiles);
+    c.ui.setDefaultFocus(makeId(st.racers.known ? "racers" : "online"));
     y += 14;
-    racersSection(c, x, y, colL, true);
 
-    y = top;
-    sectionHead(c, xr, y, "QUALITY");
+    sectionHead(c, x, y, "ONLINE");
     y += 24 + 6 + 10;
-    {
-        static const char* const kNames[] = {"Game", "2\xC3\x97", "4\xC3\x97", "8\xC3\x97", "16\xC3\x97"};
-        static const int kValues[] = {0, 2, 4, 8, 16};
-        valueRow(c, makeId("aniso"), {xr, y, wr, 60}, "Anisotropic filtering", kNames, kValues, s.anisotropic);
+    s.online = switchRow(c, makeId("online"), {x, y, w, 60}, "Enable patched online play (no VAC)", s.online);
+    if (s.online) {
+        // Hidden while the racers are being switched: they change it.
+        const std::string& code = st.onlineCode;
+        rowNote(c, x, y + 60,
+                st.racersBusy() ? "Match code: \xE2\x80\xA6"
+                : st.onlineUnreadable ? "Online is off: some game files couldn't be read"
+                : code.empty() ? "Match code: \xE2\x80\xA6" : "Match code: " + code + ". Must be the same for everyone.");
     }
-    y += 70;
-    {
-        static const char* const kNames[] = {"1024", "2048", "4096"};
-        static const int kValues[] = {1024, 2048, 4096};
-        valueRow(c, makeId("shadowsize"), {xr, y, wr, 60}, "Shadow resolution", kNames, kValues, s.shadowMapSize);
-    }
-    y += 70;
-    {
-        static const char* const kNames[] = {"Game", "400", "600", "1000", "2000"};
-        static const int kValues[] = {0, 400, 600, 1000, 2000};
-        valueRow(c, makeId("shadowdistance"), {xr, y, wr, 60}, "Shadow distance", kNames, kValues, s.shadowDistance);
-    }
-    y += 70;
-    s.smoothShadows = switchRow(c, makeId("smoothshadows"), {xr, y, wr, 60}, "Smooth shadows", s.smoothShadows);
-    y += 70;
-    s.smoothOcclusion = switchRow(c, makeId("smoothao"), {xr, y, wr, 60}, "Smooth ambient occlusion", s.smoothOcclusion);
-    y += 70;
-    {
-        // Distances set by hand (2, 3...) count as on.
-        const bool on = s.detailDistance != 1;
-        if (switchRow(c, makeId("lod"), {xr, y, wr, 60}, "Full-detail models", on) != on)
-            s.detailDistance = on ? 1.0f : 0.0f;
-    }
-    y += 70;
-    s.splitScreenDetail =
-        switchRow(c, makeId("splitdetail"), {xr, y, wr, 60}, "Full-detail split-screen", s.splitScreenDetail);
-    y += 70;
-    {
-        static const char* const kNames[] = {"Top/bottom", "Side by side"};
-        static const int kValues[] = {0, 1};
-        valueRow(c, makeId("splitlayout"), {xr, y, wr, 60}, "2-player split", kNames, kValues, s.splitScreenLayout);
-    }
-    y += 70;
-    s.fixTrackDecals = switchRow(c, makeId("trackdecals"), {xr, y, wr, 60}, "Fix floating scorch marks", s.fixTrackDecals);
 
     if (!(s == before))
         prof.patchDirty = true;
+    static const Hint kHints[] = {{Btn::Dpad, "Navigate"}, {Btn::South, "Change"}, {Btn::East, "Back"},
+                                  {Btn::LB, "Pages", true, Btn::RB}, {Btn::Menu, "Launch"}};
     hintBar(c, kHints);
 }
 

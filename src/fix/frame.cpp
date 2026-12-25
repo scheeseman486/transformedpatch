@@ -197,7 +197,7 @@ Own* ownFor(IDirect3DDevice9* dev, const void* game, UINT w, UINT h) {
 } // namespace
 
 HRESULT Picture::make(IDirect3DDevice9* dev, UINT w, UINT h, D3DFORMAT f) {
-    const HRESULT hr = dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, &texture, nullptr);
+    const HRESULT hr = raw.CreateTexture(dev, w, h, 1, D3DUSAGE_RENDERTARGET, f, D3DPOOL_DEFAULT, &texture, nullptr);
     if (FAILED(hr)) texture = nullptr;
     else texture->GetSurfaceLevel(0, &surface);
     return hr;
@@ -208,7 +208,7 @@ void Picture::free() {
 }
 
 void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* shader, std::initializer_list<IDirect3DBaseTexture9*> from,
-          const float (&c)[16], bool inScene, const RECT* part, DWORD smooth, const float (*more)[16], UINT blocks) {
+          const float (&c)[16], bool inScene, const RECT* part, DWORD smooth, const float (*more)[16], UINT blocks, IDirect3DSurface9* depth) {
     if (!g_saved) return;
     motion::putAway(dev); // or it would be put back as if it were the game's
     IDirect3DSurface9 *rt[4] = {}, *ds = nullptr;
@@ -221,10 +221,10 @@ void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* s
     if (!inScene) dev->BeginScene();
     dev->SetRenderTarget(0, to);
     for (int i = 1; i < 4; i++) dev->SetRenderTarget(i, nullptr);
-    dev->SetDepthStencilSurface(nullptr);
+    dev->SetDepthStencilSurface(depth);
     const struct { D3DRENDERSTATETYPE s; DWORD v; } rs[] = {
-        {D3DRS_ZENABLE, 0}, {D3DRS_ALPHABLENDENABLE, 0}, {D3DRS_ALPHATESTENABLE, 0}, {D3DRS_STENCILENABLE, 0},
-        {D3DRS_SCISSORTESTENABLE, 0}, {D3DRS_CULLMODE, D3DCULL_NONE}, {D3DRS_COLORWRITEENABLE, 15},
+        {D3DRS_ZENABLE, depth != nullptr}, {D3DRS_ZWRITEENABLE, depth != nullptr}, {D3DRS_ZFUNC, D3DCMP_ALWAYS}, {D3DRS_ALPHABLENDENABLE, 0}, {D3DRS_ALPHATESTENABLE, 0}, {D3DRS_STENCILENABLE, 0},
+        {D3DRS_SCISSORTESTENABLE, 0}, {D3DRS_CULLMODE, D3DCULL_NONE}, {D3DRS_COLORWRITEENABLE, depth ? 0u : 15u},
         {D3DRS_SRGBWRITEENABLE, 0}, {D3DRS_FILLMODE, D3DFILL_SOLID}, {D3DRS_CLIPPLANEENABLE, 0}};
     for (auto& r : rs) dev->SetRenderState(r.s, r.v);
     const struct { D3DSAMPLERSTATETYPE s; DWORD v; } ss[] = {
@@ -600,6 +600,7 @@ void attach(IDirect3DDevice9* dev, void (*patch)(void** at, void* to), Log log) 
     if (v[91] == reinterpret_cast<void*>(CreateVertexShader)) return; // another device of the same kind
     auto own = [&](auto& f, int i) { f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(v[i]); };
     own(raw.GetBackBuffer, 18);
+    own(raw.CreateTexture, 23);
     own(raw.SetTexture, 65);
     own(raw.SetSamplerState, 69);
     own(raw.DrawUP, 83);

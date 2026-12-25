@@ -2,6 +2,7 @@
 
 #include "motion_shaders.h"
 #include "particles.h"
+#include "scaled.h"
 #include "slots.h"
 #include "temporal.h"
 #include "water.h"
@@ -253,7 +254,7 @@ Target* targetFor(IDirect3DDevice9* dev, UINT w, UINT h) {
     for (Target& t : g_targets) {
         if (t.surface && t.w == w && t.h == h) return &t;
         if (t.texture) continue;
-        const HRESULT hr = dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, D3DFMT_G16R16F, D3DPOOL_DEFAULT, &t.texture, nullptr);
+        const HRESULT hr = frame::raw.CreateTexture(dev, w, h, 1, D3DUSAGE_RENDERTARGET, D3DFMT_G16R16F, D3DPOOL_DEFAULT, &t.texture, nullptr);
         g_log("motion: %ux%u picture %08lx", w, h, hr);
         if (FAILED(hr)) return nullptr;
         t.texture->GetSurfaceLevel(0, &t.surface);
@@ -289,7 +290,7 @@ void lookAtTargets(IDirect3DDevice9* dev) {
         if (!g_target) return;
         g_scene = Scene::Solid;
         g_view = -1; // see startView
-    } else if (g_target && d.Format == D3DFMT_A16B16G16R16F && d.Width == g_target->w && d.Height == g_target->h) g_scene = Scene::Forward;
+    } else if (g_target && d.Format == D3DFMT_A16B16G16R16F && ((d.Width == g_target->w && d.Height == g_target->h) || g_rt[0] == g_smoothed)) g_scene = Scene::Forward; // or enlarged (scaled.h)
 }
 
 void findScene(IDirect3DDevice9* dev) {
@@ -419,7 +420,7 @@ void startView(IDirect3DDevice9* dev) {
     float c[15][4];
     dev->GetVertexShaderConstantF(131, c[0], 15);
     D3DVIEWPORT9 p;
-    dev->GetViewport(&p);
+    scaled::viewport(dev, &p);
     const DWORD now = frameNumber();
     const temporal::Shift shift = temporal::shiftOf(c[0]);
     for (int k = 0; k < 4; k++) { // the four rows of the view-projection
@@ -702,13 +703,13 @@ bool startWater(IDirect3DDevice9* dev) {
 
 // Antialiasing, before the first particle of a view. Everything solid, water and see-through models are drawn by then.
 void smooth(IDirect3DDevice9* dev) {
-    g_smoothed = g_waiting;
     g_waiting = nullptr; // first, as this sets targets itself
     if (g_view >= 0) {
         View& v = g_views[g_view];
         v.smoothed = frameNumber();
         temporal::resolve(dev, {g_view, v.before == v.frame - 1, g_target->texture, g_depth, v.shift});
     }
+    g_smoothed = g_rt[0]; // the game's own, if this one was drawn smaller
     if (g_sceneKnown) temporal::mipBias(dev, false);
     else findScene(dev);
 }
@@ -1012,6 +1013,8 @@ void attach(IDirect3DDevice9* dev, void (*patch)(void** at, void* to)) {
     patch(&v[81], reinterpret_cast<void*>(DrawPrimitive));
     patch(&v[83], reinterpret_cast<void*>(DrawUP));
 }
+
+void endScene(IDirect3DDevice9* dev) { endOfScene(dev); }
 
 void lastStage() {
     if (!g_on || g_view < 0) return;

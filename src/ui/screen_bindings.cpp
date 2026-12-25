@@ -216,7 +216,7 @@ public:
         const float cx = x + std::round(w * 0.52f);
         p.text(Font::SemiBold, 15, cx, y, col::Subtle, "PRESS", 0.1f, kHeadH);
         // The fix draws Player 1's own buttons for every player, unless it or its icons are off.
-        const PadFamily shown = c_.st.profile->padPrompts() ? c_.st.pads.front().family : PadFamily::Xbox;
+        const PadFamily shown = c_.st.profile->patch.buttonIcons ? c_.st.pads.front().family : PadFamily::Xbox;
         float ry = y + kHeadH;
         for (int i = 0; i < kMenuButtons; ++i) {
             const Rect rr{x, ry, w, kRowH};

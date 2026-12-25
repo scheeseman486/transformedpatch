@@ -88,12 +88,25 @@ VkResult Device::timeline(VkSemaphore* s, Share share, HANDLE* handle) {
     return r;
 }
 
-void Device::barrier(VkCommandBuffer c, Image& i, VkImageLayout to, uint32_t fromFamily, uint32_t toFamily) const {
-    const VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
-                                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, i.layout, to, fromFamily, toFamily, i.image,
-                                    {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS}};
-    vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+void Barriers::add(VkImage i, VkImageLayout from, VkImageLayout to, uint32_t fromFamily, uint32_t toFamily) {
+    list[count++] = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                     VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, from, to, fromFamily, toFamily, i,
+                     {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS}};
+}
+
+void Barriers::add(Image& i, VkImageLayout to, uint32_t fromFamily, uint32_t toFamily) {
+    add(i.image, i.layout, to, fromFamily, toFamily);
     i.layout = to;
+}
+
+void Device::barriers(VkCommandBuffer c, const Barriers& b) const {
+    if (b.count) vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, b.count, b.list);
+}
+
+void Device::barrier(VkCommandBuffer c, Image& i, VkImageLayout to, uint32_t fromFamily, uint32_t toFamily) const {
+    Barriers b;
+    b.add(i, to, fromFamily, toFamily);
+    barriers(c, b);
 }
 
 VkResult Device::submit(VkCommandBuffer c, VkSemaphore s, uint64_t wait, uint64_t done) const {

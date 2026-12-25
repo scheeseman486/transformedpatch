@@ -22,17 +22,21 @@ You need a legally owned copy of the game on Steam. Transformed Patch contains n
 
 It has two parts bundled together, though each works without the other:
 
-- **Transformed Launcher** replaces the game's rather busted `Launcher.exe` (which isn't actually a launcher lol). The new launcher replicates the functionality of the original configuration utility, but with a new, more controller friendly fullscreen UI. It also optionally supports patching and configuring the game with Transformed Fix.
+- **Transformed Launcher** replaces the game's rather busted `Launcher.exe` (which isn't actually a launcher lol). The new launcher replicates the functionality of the original configuration utility, but with a new, more controller friendly fullscreen UI. It also installs Transformed Fix and holds its settings.
 - **Transformed Fix** is an ASI patch that fixes bugs and enhances the game: unlocked frame rate, supersampling, anisotropic filtering, arbitrary aspect ratio, *much* better shadows and ambient occlusion, full-detail LODs.
 
 ## The new launcher
 
 The original game's launcher was pretty broken. Controller support was "handled" using mouse emulation and it's been known to crash on some setups. The new launcher is entirely new, runs at desktop resolution in fullscreen by default and has more traditional controller input. It also contains the patch, the Avatar/Mii racer importer and the Hatsune Miku installer.
 
-- **Graphics:** Parity with the original game, the refresh rate stays locked to 60 Hz unless patched with Transformed Fix.
+- **Display:** Resolution, frame rate, V-Sync, HDR and split-screen, plus anti-aliasing (FXAA, FSR or DLSS), upscaling and supersampling.
+- **Quality:** The game's detail options together with the patch's better models, shadows and ambient occlusion. One button brings the recommended settings back.
+- **Fixes:** A switch for each bug fix.
+- **Mods:** Imports the Avatar and Mii racers from your own Xbox 360 copy of the game, adds Hatsune Miku (see below), and switches patched online play on.
 - **Controls:** Controllers are detected and bound automatically, with button prompts for Xbox, PlayStation and Nintendo layouts. Race controls can be rebound on each controller and the keyboard; menu buttons cannot be rebound for the moment.
-- **Patch:** sets up Transformed Fix, removes or reinstalls it and allows you to configure it. Additional graphics options are configurable here when Transformed Fix is applied and it contains the option to import Avatar and Mii racers from your own Xbox 360 copy of the game, and to add Hatsune Miku (see below).
 - **Settings:** allows you to configure the game's language, set an auto launch countdown and change the launcher's own window config (fullscreen or windowed).
+
+The menu button next to **Launch** has **Launch unpatched**, which starts the game without the patch, for official online play. Turn off the added racers in Mods first.
 
 Mouse cursor, keyboard or a controller works fine. Touch is untested, but *should* work. Let me know!
 
@@ -58,13 +62,13 @@ Extract everything from the supplied zip file into the game folder. Settings are
 - `TransformedFix.asi`, the patch, and `TransformedFix.ini`, its settings;
 - `dxvk\d3d9.dll`, DXVK, used on Windows only (Proton uses its own). The zips include a copy, but you can put your own there instead.
 
-The launcher keeps the loader and patch in step with its own copy, and never touches `dxvk\`. **Remove** appears on the Patch page once the patch is switched off and deletes the fix's other files; **Install** puts them back.
+The launcher keeps the loader and patch in step with its own copy, and never touches `dxvk\`. To remove everything: turn off the added racers in Mods, then delete `Launcher.exe`, `LauncherArt.pak`, the `TransformedPatch`, `upscalers` and `dxvk` folders and every file whose name starts with `TransformedFix`.
 
-Online play is disabled while the patch is on, unless you switch on **Enable patched online play (no VAC)** on the Patch page (`Enabled=1` under `[Online]`). Then you only meet others who have the patch and the same added racers and tracks, on servers without VAC. Can't find each other? Compare the **match code** under the switch: it must be the same for everyone. It is new and little tested. The game runs at 60 fps online and goes back to your frame rate afterwards.
+Online play is disabled while the patch is on, unless you switch on **Enable patched online play (no VAC)** in Mods (`Enabled=1` under `[Online]`). Then you only meet others who have the patch and the same added racers and tracks, on servers without VAC. Can't find each other? Compare the **match code** under the switch: it must be the same for everyone. It is new and little tested. The game runs at 60 fps online and goes back to your frame rate afterwards.
 
 ## HDR
 
-Switch it on with **HDR** on the Patch page, or in the game under **Options › Display Options**, which is in the pause menu too. The brightness levels are set there: the screen's peak, the scene and the interface.
+Switch it on with **HDR** in Display, or in the game under **Options › Display Options**, which is in the pause menu too. The brightness levels are set there: the screen's peak, the scene and the interface.
 
 You need an HDR screen with HDR switched on in the system. On Linux you also need GE-Proton 11-1 or newer, a Wayland desktop and these launch options:
 
@@ -83,13 +87,13 @@ You need:
 - Transformed Fix;
 - a disc image (`.iso`) of your own Xbox 360 copy of Sonic & All Stars Racing Transformed. Yes, the Xbox version has both!
 
-On the Patch page, choose **Import from disc**. If you place your disc image in the game folder you'll get a prompt to read from that; otherwise a file prompt opens. The conversion should take a moment, afterwards a switch can turn the racers off and on. While they're on, online play needs the patch's own online mode, and only finds players who have them too.
+In Mods, choose **Import from disc**. If you place your disc image in the game folder you'll get a prompt to read from that; otherwise a file prompt opens. The conversion should take a moment, afterwards a switch can turn the racers off and on. While they're on, online play needs the patch's own online mode, and only finds players who have them too.
 
 The Xbox 360 Avatar and Mii character assets aren't available, but the game has placeholder assets that are used instead. The Avatar racer uses a generic blue hologram that is supplied with the game. I had to get a bit more creative with the Mii racer, the game includes a body with a custom race suit, but no head. So I used the skull from the electrocution animation and a snazzy unused (I think? there was no material assigned to it) chauffeur hat. Spooky.
 
 ## Hatsune Miku
 
-On the Patch page, choose **Download and install** next to Hatsune Miku. The launcher downloads two mods from GameBanana (251 MB), turns them into a racer of her own and switches her on. If you already have the two downloads, or want to get them yourself, choose **Install from zip files** instead and pick them: `hatsune_miku_58f4f.zip` and `hatsune_miku_voice_replacement_mod_v11_1512f.rar`, left as they are. A switch turns her off and on afterwards. Needs Transformed Fix; as with Avatar and Mii, online play then needs the patch's own online mode.
+In Mods, choose **Download and install** next to Hatsune Miku. The launcher downloads two mods from GameBanana (251 MB), turns them into a racer of her own and switches her on. If you already have the two downloads, or want to get them yourself, choose **Install from zip files** instead and pick them: `hatsune_miku_58f4f.zip` and `hatsune_miku_voice_replacement_mod_v11_1512f.rar`, left as they are. A switch turns her off and on afterwards. Needs Transformed Fix; as with Avatar and Mii, online play then needs the patch's own online mode.
 
 All credit goes to the people who made the mods:
 

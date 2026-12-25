@@ -70,6 +70,21 @@ bool copyFile(const std::wstring& from, const std::wstring& to) {
     return CopyFileW(from.c_str(), to.c_str(), FALSE) != 0;
 }
 
+std::string fileVersion(const std::wstring& path) {
+    DWORD ignored = 0;
+    std::string data(GetFileVersionInfoSizeW(path.c_str(), &ignored), '\0');
+    VS_FIXEDFILEINFO* v = nullptr;
+    UINT size = 0;
+    if (data.empty() || !GetFileVersionInfoW(path.c_str(), 0, static_cast<DWORD>(data.size()), data.data()) ||
+        !VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&v), &size) || size < sizeof *v)
+        return {};
+    std::string s = std::to_string(HIWORD(v->dwFileVersionMS)) + "." + std::to_string(LOWORD(v->dwFileVersionMS)) + "." +
+                    std::to_string(HIWORD(v->dwFileVersionLS));
+    if (LOWORD(v->dwFileVersionLS))
+        s += "." + std::to_string(LOWORD(v->dwFileVersionLS));
+    return s;
+}
+
 std::wstring dirOf(const std::wstring& path) {
     const auto k = path.find_last_of(L"\\/");
     return k == std::wstring::npos ? L"." : path.substr(0, k);

@@ -27,6 +27,7 @@ struct PatchSettings {
     bool buttonIcons = true;  // the game's prompts follow Player 1's pad; off: always Xbox
     int upscaler = 0;    // anti-aliasing in place of the game's FXAA: 0 none, 1 FSR, 2 DLSS (3: a copy, for tests)
     int dlssPreset = 12;  // DLSS's model, as its library counts them: see dlssPresetFromName. 12 is L
+    int upscaling = 0;    // how much smaller than the screen FSR and DLSS get the scene: see upscalingFromName
 
     friend bool operator==(const PatchSettings&, const PatchSettings&) = default;
 };
@@ -36,12 +37,21 @@ struct PatchSettings {
 int dlssPresetFromName(std::string_view name);
 std::string_view dlssPresetName(int preset);  // "L", or "Auto"
 
+// [Graphics] Upscaling: Off (0), Quality (1), Balanced (2) or Performance (3). Any case. -1 for anything else.
+int upscalingFromName(std::string_view name);
+std::string_view upscalingName(int upscaling);  // "Off" for anything else
+// The share of the screen's width and height the scene is drawn at, as AMD and Nvidia have it for each of their own.
+// 1 unless FSR or DLSS is on. Below 1, renderScale has no effect.
+float upscalingShare(const PatchSettings& p);
+// A width or height at that share. Even, since the game draws some of the scene at half of it.
+int drawnSize(int full, float share);
+
 // The launcher's one Anti-aliasing choice over the game's own option (`fxaa`) and the patch's upscaler: 0 Off, 1 FXAA,
-// 2 FSR, 3 DLSS. Without the patch (`patch` false) only Off and FXAA, and the upscaler is kept for when it's back.
+// 2 FSR, 3 DLSS.
 enum Antialiasing { kAaOff, kAaFxaa, kAaFsr, kAaDlss };
-int antialiasing(bool fxaa, const PatchSettings& p, bool patch);
+int antialiasing(bool fxaa, const PatchSettings& p);
 // FSR and DLSS leave FXAA on under them: the fix falls back to the game's own if they can't run.
-void chooseAntialiasing(int choice, bool& fxaa, PatchSettings& p, bool patch);
+void chooseAntialiasing(int choice, bool& fxaa, PatchSettings& p);
 
 PatchSettings readPatchSettings(std::string_view iniText);
 

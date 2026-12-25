@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace tl::ui {
 
@@ -218,6 +219,18 @@ void lockedRow(Ctx& c, Rect r, std::string_view label, std::string_view value) {
     c.p.icon(Icon::Lock, r.r() - 20 - tw - 8 - 18, r.cy() - 9, 18, col::Muted, 2);
 }
 
+void rowNote(Ctx& c, float x, float rowBottom, std::string_view text) {
+    c.p.text(Font::Medium, 15, x + 4, rowBottom + 8, col::Muted, text, 0, 20);
+}
+
+void warnBox(Ctx& c, Rect r, std::string_view text) {
+    c.p.box(r, col::WarnFill, col::WarnEdge, 12, 1);
+    c.p.icon(Icon::Warning, r.x + 16, r.cy() - 11, 22, col::WarnIcon, 2);
+    c.p.text(Font::SemiBold, 16, r.x + 50, r.y, col::WarnText, text, 0, r.h);
+}
+
+float leftColumn(const Viewport& v) { return std::round((v.contentW - 40) * 0.4634f); }
+
 void sectionHead(Ctx& c, float x, float y, std::string_view text) {
     c.p.fill({x, y + 3, 4, 18}, col::Red, 2);
     c.p.text(Font::Display, 19, x + 14, y, col::Subtle, text, 0.2f, 24);
@@ -274,29 +287,32 @@ bool pageHeader(Ctx& c, std::string_view title, bool tabs) {
         x += 24;
     }
     p.text(Font::SemiBold, 19, x + 10, back.y, col::Navy, "Back", 0, back.h);
-    // Logo, divider, title.
+    // Logo, divider, title. The tabs need the logo's room on 16:10, 4:3 and 5:4 screens.
     x = back.r() + 28;
-    logo(c, x, cy, 200);
-    x += 200 + 28;
-    p.fill({x, top, 2, h}, col::RowEdge);
-    x += 2 + 28;
+    if (!tabs || c.v.contentW >= 1540) {
+        logo(c, x, cy, 200);
+        x += 200 + 28;
+        p.fill({x, top, 2, h}, col::RowEdge);
+        x += 2 + 28;
+    }
     p.text(Font::Title, 58, x, top, col::Navy, title, 0, h);
 
     if (tabs) {
-        static const char* const kTabs[] = {"Graphics", "Patch", "Controls", "Settings"};
-        static const Page kPages[] = {Page::Graphics, Page::Patch, Page::Controls, Page::Settings};
+        static const char* const kTabs[] = {"Display", "Quality", "Fixes", "Mods", "Controls", "Settings"};
+        static_assert(std::size(kTabs) == std::size(kTabPages));
+        const int n = static_cast<int>(std::size(kTabPages));
         const float th = 46;
         float total = 0;
-        for (int i = 0; i < 4; ++i)
-            total += p.textWidth(kPages[i] == c.st.page ? Font::SemiBold : Font::Medium, 19, kTabs[i]) + 48 + (i ? 10 : 0);
+        for (int i = 0; i < n; ++i)
+            total += p.textWidth(kTabPages[i] == c.st.page ? Font::SemiBold : Font::Medium, 19, kTabs[i]) + 48 + (i ? 10 : 0);
         const float gw = pad ? glyphWidth(p, Btn::LB, c.st.glyphs) : 0;
         if (pad)
             total += 2 * (gw + 10);
         float tx = c.v.right - total;
         if (pad)
             tx += drawGlyph(p, Btn::LB, c.st.glyphs, tx, cy - 20) + 10;
-        for (int i = 0; i < 4; ++i) {
-            const bool cur = kPages[i] == c.st.page;
+        for (int i = 0; i < n; ++i) {
+            const bool cur = kTabPages[i] == c.st.page;
             const Font f = cur ? Font::SemiBold : Font::Medium;
             const Rect t{tx, cy - th / 2, p.textWidth(f, 19, kTabs[i]) + 48, th};
             if (cur) {
@@ -305,7 +321,7 @@ bool pageHeader(Ctx& c, std::string_view title, bool tabs) {
                 const ItemState ts = c.ui.clickable(makeId("tab", i), t);
                 p.box(t, ts.hovered ? col::HoverFill : col::White, ts.hovered ? col::Blue : col::Border, th / 2, 1.5f);
                 if (ts.activated)
-                    c.st.page = kPages[i];
+                    c.st.page = kTabPages[i];
             }
             p.textIn(t, f, 19, cur ? col::White : col::Ink2, kTabs[i], 0.5f);
             tx += t.w + 10;

@@ -16,7 +16,10 @@ bool install(const motion::Patch& patch, frame::Log log);
 void want(bool on); // between frames. Needs motion vectors, and frame::Wants::own
 bool on();
 
-struct Shift { float x, y; }; // of the picture in clip space, per unit of distance: x right, y up
+struct Shift {
+    float x, y;             // of the picture in clip space, per unit of distance: x right, y up
+    float jitterX, jitterY; // the part of it that is another in every frame: pixels, right and down
+};
 // How far the camera with this view matrix (as the shaders have it, three rows) is moved in this frame.
 Shift shiftOf(const float* view);
 

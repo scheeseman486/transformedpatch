@@ -22,6 +22,7 @@ template <class T> void drop(T*& p) {
 // stays the game's.
 struct Raw {
     HRESULT(STDMETHODCALLTYPE* GetBackBuffer)(IDirect3DDevice9*, UINT, UINT, D3DBACKBUFFER_TYPE, IDirect3DSurface9**);
+    HRESULT(STDMETHODCALLTYPE* CreateTexture)(IDirect3DDevice9*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture9**, HANDLE*);
     HRESULT(STDMETHODCALLTYPE* SetTexture)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
     HRESULT(STDMETHODCALLTYPE* SetSamplerState)(IDirect3DDevice9*, DWORD, D3DSAMPLERSTATETYPE, DWORD);
     HRESULT(STDMETHODCALLTYPE* DrawUP)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT);
@@ -79,7 +80,8 @@ struct Picture {
 // Draws over all of `to`, or a part, with one of our shaders, then puts everything back. `smooth`: a bit for each texture to
 // read filtered. Works while there is a back buffer of our own.
 void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* shader, std::initializer_list<IDirect3DBaseTexture9*> from,
-          const float (&c)[16], bool inScene, const RECT* part = nullptr, DWORD smooth = 0, const float (*more)[16] = nullptr, UINT blocks = 1); // more: c4 to c7, and on from there
+          const float (&c)[16], bool inScene, const RECT* part = nullptr, DWORD smooth = 0, const float (*more)[16] = nullptr, UINT blocks = 1, // more: c4 to c7, and on from there
+          IDirect3DSurface9* depth = nullptr); // the shader's own distances go there, and `to`, which is as large, stays as it is
 
 enum class View { None, Luminance, Motion };
 
