@@ -65,6 +65,10 @@ struct PageSpec {
     PadFamily family = PadFamily::Xbox;
     bool demo = false;
     bool rtx = false;
+    bool hdr = false;                                    // "hdr": on, with the output that's best here
+    bool hdrOther = false;                               // "hdrother": on, with the other one
+    bool windows = false;                                // "windows": as on Windows, for "hdr"
+    bool valve = false;                                  // "valve": Valve's own Proton, for "hdr"
     bool laptop = false;                                 // "laptop": the Nvidia card has no screen
     bool noDlss = false;                                 // "nodlss": Nvidia's file isn't there
     RacersView::Stage dlss = RacersView::Stage::None;    // "dlssrun", "dlssdone", "dlssfail"
@@ -108,6 +112,10 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "nintendosteam") ps.family = PadFamily::NintendoSteam;
         else if (t == "demo") ps.demo = true;
         else if (t == "rtx") ps.rtx = true;
+        else if (t == "hdr") ps.hdr = true;
+        else if (t == "hdrother") ps.hdr = ps.hdrOther = true;
+        else if (t == "windows") ps.windows = true;
+        else if (t == "valve") ps.valve = true;
         else if (t == "laptop") ps.laptop = true;
         else if (t == "nodlss") ps.noDlss = true;
         else if (t == "dlssrun") { ps.page = Page::Display; ps.dlss = RacersView::Stage::Running; }
@@ -1564,6 +1572,11 @@ int App::screenshot() {
             a.name = "Intel(R) Iris(R) Xe Graphics";
         st_.cards = {"Intel(R) Iris(R) Xe Graphics", "NVIDIA GeForce RTX 4060 Laptop GPU"};
     }
+    st_.wine = !ps.windows;
+    st_.protonHdr = !ps.valve;
+    prof_.patch.hdr = prof_.patch.hdr || ps.hdr;
+    if (ps.hdr)
+        prof_.patch.hdrOutput = ps.hdrOther ? kHdr10 + kScrgb - bestHdrOutput(st_.wine) : kHdrAuto;
     refreshUpscalers();
     if (ps.noDlss || (ps.dlss != RacersView::Stage::None && ps.dlss != RacersView::Stage::Done)) {
         st_.upscalers.dlss = false;
@@ -1651,6 +1664,8 @@ int App::screenshot() {
 int App::run() {
     st_.desktop = desktopMode();
     st_.gameFound = win::fileExists(prof_.paths.gameExe());
+    st_.wine = win::isWine();
+    st_.protonHdr = protonShowsHdr();
     if (prof_.firstRun || !prof_.settingsExisted) {
         applyFirstRun(prof_, st_.desktop, {});
         st_.banner = true;

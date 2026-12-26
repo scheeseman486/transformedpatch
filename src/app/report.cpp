@@ -122,9 +122,13 @@ std::string diagnosticsReport(const Profile& profile) {
     const bool avatarMii = profile.patchInstalled && racers::racerStatus(paths.gameDir, racers::Who::AvatarMii).enabled;
     const bool miku = profile.patchInstalled && racers::racerStatus(paths.gameDir, racers::Who::Miku).enabled;
     const bool racersOn = avatarMii || miku;
+    std::string hdr = "off";
+    if (pt.hdr)
+        hdr = std::string("on (") + std::string(hdrOutputName(hdrOutputUsed(pt.hdrOutput, win::isWine()))) +
+              (pt.hdrOutput == kHdrAuto ? ", chosen for this system)" : ", chosen by hand)") + (protonShowsHdr() ? "" : ", which this Proton can't show");
     if (profile.patchInstalled)
         t.line("Runtime patch: %s; frame rate %d, scale %g, HDR %s, AF %d, shadows %d to %d, 2-player split %s, racers %s, Online %s",
-               pt.enabled ? "on" : "off", pt.frameRate, static_cast<double>(pt.renderScale), pt.hdr ? "on" : "off", pt.anisotropic, pt.shadowMapSize,
+               pt.enabled ? "on" : "off", pt.frameRate, static_cast<double>(pt.renderScale), hdr.c_str(), pt.anisotropic, pt.shadowMapSize,
                pt.shadowDistance, pt.splitScreenLayout ? "side by side" : "top/bottom", racersOn ? "on" : "off",
                pt.enabled ? pt.online ? "patched players only" : "off" : racersOn ? "off" : "on");
     else

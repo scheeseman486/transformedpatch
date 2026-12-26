@@ -31,6 +31,29 @@ std::string rateName(int fps) { return fps ? std::to_string(fps) + " FPS" : "Unl
 
 std::string sizeName(int w, int h) { return std::to_string(w) + " \xC3\x97 " + std::to_string(h); }
 
+// The ini keeps Auto while the choice is the best one here, so that a folder shared by Windows and Linux suits both.
+// Returns where the next row goes.
+float hdrOutput(Ctx& c, float x, float y, float w) {
+    const AppState& st = c.st;
+    PatchSettings& p = st.profile->patch;
+    static const char* const kNames[] = {"HDR10", "scRGB"};
+    const int best = bestHdrOutput(st.wine), used = hdrOutputUsed(p.hdrOutput, st.wine);
+    const int now = optionRow(c, makeId("hdroutput"), {x, y, w, 60}, "HDR output", kNames, used - kHdr10) + kHdr10;
+    if (now != used)
+        p.hdrOutput = now == best ? kHdrAuto : now;
+    rowNote(c, x, y + 60, "Set brightness in the game, under Display Options");
+    y += 98;
+    const char* warning = !st.protonHdr  ? "Valve's Proton can't show HDR. Use GE-Proton 11-1 or newer"
+                          : now == best  ? nullptr
+                          : now == kHdr10 ? "HDR10 can look washed out on Windows. Use scRGB"
+                                          : "scRGB is untested on Linux. Use HDR10";
+    if (warning) {
+        warnBox(c, {x, y, w, 52}, warning);
+        y += 62;
+    }
+    return y;
+}
+
 void screenSection(Ctx& c, float x, float y, float w) {
     AppState& st = c.st;
     GameSettings& s = st.profile->settings;
@@ -93,11 +116,12 @@ void screenSection(Ctx& c, float x, float y, float w) {
     y += 70;
     s.vsync = switchRow(c, makeId("vsync"), {x, y, w, 60}, "V-Sync", s.vsync);
     y += 70;
-    p.hdr = switchRow(c, makeId("hdr"), {x, y, w, 60}, "HDR", p.hdr);
-    if (p.hdr) {
-        rowNote(c, x, y + 60, "Set brightness in the game, under Display Options");
-        y += 28;
+    if (const bool on = switchRow(c, makeId("hdr"), {x, y, w, 60}, "HDR", p.hdr); on != p.hdr) {
+        p.hdr = on;
+        p.hdrOutput = kHdrAuto;
     }
+    if (p.hdr)
+        y = hdrOutput(c, x, y + 70, w) - 70;
     y += 70 + 14;
 
     sectionHead(c, x, y, "SPLIT-SCREEN");

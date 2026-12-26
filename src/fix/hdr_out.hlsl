@@ -1,12 +1,12 @@
-// HDR's last pass: the finished picture (gamma 2.2, 1.0 = the interface's white) to HDR10.
+// HDR's last pass: the finished picture (gamma 2.2, 1.0 = the interface's white) to HDR10 or scRGB.
 // KIND 0: the picture. 1: its brightness in colours. 2: average and highest brightness of 8 x 8 texels. 3: the same, of those.
-// 4: the test picture for the peak.
+// 4: the test picture for the peak. 5: a finished HDR10 picture to scRGB.
 sampler2D src : register(s0);
 sampler2D before : register(s1); // the picture without the interface
 sampler2D panel : register(s2);  // the scale of the brightness view
 float4 size : register(c0);      // source w, h, 1/w, 1/h
 float4 box : register(c1);       // source texels per output pixel x, y; the interface's white in nits; the peak
-float4 view : register(c2);      // scene white in nits; screen w, h
+float4 view : register(c2);      // scene white in nits; screen w, h; 1: scRGB
 float4 place : register(c3);     // of the panel: left, top, 1/w, 1/h
 
 // Glowing interface pieces add up: they may reach the interface's white, or what was behind them if that is brighter.
@@ -35,8 +35,10 @@ float3 picture(float2 uv) {
         }
     return sum / total;
 }
-// Rec. 709 to Rec. 2020, then the PQ curve, and half a step of noise so that skies don't band.
+// HDR10: Rec. 709 to Rec. 2020, then the PQ curve, and half a step of noise so that skies don't band.
+// scRGB: as it is, with 1.0 for 80 nits.
 float4 signal(float3 n, float2 px) {
+    if (view.w) return float4(n / 80, 1);
     n = float3(dot(n, float3(0.627404, 0.329283, 0.043313)), dot(n, float3(0.069097, 0.919540, 0.011362)), dot(n, float3(0.016391, 0.088013, 0.895595)));
     float3 y = pow(saturate(n / 10000), 0.1593017578125);
     float3 pq = pow((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y), 78.84375);
@@ -70,6 +72,12 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
 }
 #elif KIND == 4
 float4 main(float2 uv : TEXCOORD0) : COLOR { return signal(all(abs(uv - 0.5) < 0.25) ? box.w : 10000, uv * view.yz); }
+#elif KIND == 5
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    float3 p = pow(tex2Dlod(src, float4(uv, 0, 0)).rgb, 1 / 78.84375);
+    float3 n = 10000 * pow(max(p - 0.8359375, 0) / (18.8515625 - 18.6875 * p), 1 / 0.1593017578125);
+    return float4(float3(dot(n, float3(1.660491, -0.587641, -0.072850)), dot(n, float3(-0.124550, 1.132900, -0.008349)), dot(n, float3(-0.018151, -0.100579, 1.118730))) / 80, 1);
+}
 #else
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float2 first = floor(uv * view.yz) * 8; // here view.yz is the size of what is being drawn

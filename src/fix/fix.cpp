@@ -108,6 +108,17 @@ int skipIntro() {
     return tl::PatchSettings{}.skipIntro;
 }
 
+// [HDR] Output: whether it is scRGB. Auto is what works on the system: see bestHdrOutput.
+bool hdrScrgb() {
+    const std::string s = iniWord(L"HDR", L"Output");
+    int output = s.empty() ? 0 : tl::hdrOutputFromName(s);
+    if (output < 0) {
+        logf("Output=%s isn't Auto, HDR10 or scRGB: using Auto", s.c_str());
+        output = 0;
+    }
+    return tl::hdrOutputUsed(output, GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr) == tl::kScrgb;
+}
+
 // [Graphics] Upscaling, as the share of the screen's width and height that the scene is drawn at.
 float upscalingShare(int upscaler) {
     const std::string s = iniWord(L"Graphics", L"Upscaling");
@@ -166,10 +177,11 @@ void loadConfig() {
     cfg.ownFrame = iniInt(L"Debug", L"OwnFrame", 0);
     cfg.hdr = iniInt(L"HDR", L"Enabled", 0) == 1;
     cfg.hdrPeak = iniInt(L"HDR", L"Peak", 0);
-    if (cfg.hdrPeak) cfg.levels.peak = cfg.hdrPeak = clampi(cfg.hdrPeak, 400, 4000);
-    cfg.levels.scene = clampi(iniInt(L"HDR", L"Scene", 203), 80, 400);
-    cfg.levels.menus = clampi(iniInt(L"HDR", L"Interface", 203), 80, 400);
+    if (cfg.hdrPeak) cfg.levels.peak = cfg.hdrPeak = clampi(cfg.hdrPeak, int(hdr::kPeakLeast), int(hdr::kPeakMost));
+    cfg.levels.scene = clampi(iniInt(L"HDR", L"Scene", int(hdr::kWhiteUsual)), int(hdr::kWhiteLeast), int(hdr::kWhiteMost));
+    cfg.levels.menus = clampi(iniInt(L"HDR", L"Interface", int(hdr::kWhiteUsual)), int(hdr::kWhiteLeast), int(hdr::kWhiteMost));
     cfg.hdrGameCurve = iniInt(L"Debug", L"HDRGameCurve", 0) == 1;
+    hdr::useScrgb(hdrScrgb());
 }
 
 // ---------------------------------------------------------------- memory patching
@@ -659,7 +671,7 @@ void __stdcall fillDeviceParams(void*, DWORD* p, void*) {
 
 using frame::drop;
 
-bool g_hdr; // HDR10 is on: the screen takes it and the swap chain is made for it
+bool g_hdr; // HDR is on: the screen takes it and the swap chain is made for it
 hdr::Screen g_screen;
 
 // OwnFrame, for tests: 1 = draw through our own pictures though nothing needs them, 2 = switch that every second.
@@ -1276,7 +1288,7 @@ void beforeSwapChain(D3DPRESENT_PARAMETERS* p) {
     }
     p->BackBufferWidth = g_realW;
     p->BackBufferHeight = g_realH;
-    if (g_hdr) p->BackBufferFormat = D3DFMT_A2R10G10B10;
+    if (g_hdr) p->BackBufferFormat = hdr::backBuffer();
     UINT hz = p->FullScreen_RefreshRateInHz;
     if (!p->Windowed) p->FullScreen_RefreshRateInHz = hz = pickRefresh(g_realW, g_realH, hz);
     else {
@@ -1320,25 +1332,26 @@ void setupDevice(IDirect3DDevice9* dev, D3DFORMAT fmt) {
 
 void askScreen(IDirect3DDevice9* dev) {
     g_screen = hdr::ask(dev);
-    if (!cfg.hdrPeak) cfg.levels.peak = g_screen.peak ? std::clamp(g_screen.peak, 400.f, 4000.f) : 1000;
+    if (!cfg.hdrPeak) cfg.levels.peak = g_screen.peak ? std::clamp(g_screen.peak, hdr::kPeakLeast, hdr::kPeakMost) : hdr::kPeakUsual;
 }
 
-// Whether the screen takes HDR10 can only be asked of a finished device, so a new one is made over with a 10-bit back
+// Whether the screen takes HDR can only be asked of a finished device, so a new one is made over with another back
 // buffer before the game has anything on it. `p` is what it was made with.
 void startHdr(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p) {
     askScreen(dev);
     if (!cfg.hdr) return;
     if (!g_screen.takes) {
-        logf("HDR: not offered here (it needs DXVK, and on Linux a Proton with Wayland and HDR on)");
+        logf("HDR: %s isn't offered here (it needs DXVK, and on Linux a Proton with Wayland and HDR on)", hdr::scrgb() ? "scRGB" : "HDR10");
         return;
     }
     const D3DPRESENT_PARAMETERS was = *p;
-    p->BackBufferFormat = D3DFMT_A2R10G10B10;
+    p->BackBufferFormat = hdr::backBuffer();
     const HRESULT hr = dev->Reset(p);
     g_hdr = SUCCEEDED(hr) && hdr::start(dev, cfg.levels);
-    logf("HDR: %s (%08lx), peak %.0f nits%s, scene %.0f, interface %.0f", g_hdr ? "on" : "failed", hr, cfg.levels.peak,
+    logf("HDR: %s %s (%08lx), peak %.0f nits%s, scene %.0f, interface %.0f", hdr::scrgb() ? "scRGB" : "HDR10", g_hdr ? "on" : "failed", hr, cfg.levels.peak,
          cfg.hdrPeak ? "" : g_screen.peak ? " (from the screen)" : " (the screen doesn't say)", cfg.levels.scene, cfg.levels.menus);
     if (g_hdr) return;
+    cfg.hdr = false; // or the game's next reset would ask for it again
     *p = was;
     logf("reset %08lx", dev->Reset(p));
 }
@@ -1356,6 +1369,16 @@ HRESULT STDMETHODCALLTYPE Reset(IDirect3DDevice9* dev, D3DPRESENT_PARAMETERS* p)
     releaseEffects();
     HRESULT hr = o_Reset(dev, &mine);
     logf("reset %08lx%s", hr, g_hdr == was ? "" : g_hdr ? ", HDR on" : ", HDR off");
+    if (hr == D3DERR_INVALIDCALL && g_hdr) { // the back buffer itself may be refused: a normal picture then, not none
+        D3DPRESENT_PARAMETERS plain = mine;
+        plain.BackBufferFormat = p->BackBufferFormat;
+        if (const HRESULT again = o_Reset(dev, &plain); SUCCEEDED(again)) {
+            logf("HDR: %s refused", hdr::scrgb() ? "scRGB" : "HDR10");
+            g_hdr = cfg.hdr = false;
+            mine = plain;
+            hr = again;
+        }
+    }
     if (SUCCEEDED(hr) && g_hdr && !hdr::start(dev, cfg.levels)) {
         logf("HDR: refused");
         g_hdr = cfg.hdr = false;
@@ -1426,7 +1449,8 @@ void displayKeep(const display_page::Settings& s, const display_page::Settings& 
 }
 
 // Frame generation, evenly spaced by the screen itself: with V-Sync every picture takes the next refresh, so the one in
-// between is shown first, for half of the refreshes a frame lasts, and then the real one.
+// between is shown first, for half of the refreshes a frame lasts, and then the real one. With HDR all of them are HDR10,
+// also where the screen gets scRGB: Nvidia's doesn't take that.
 struct Shown { frame::Picture now, bare, between; UINT w, h; bool hdr; } g_shownTwice; // bare: without the interface, which mustn't be moved along with the road
 void freeShown() { g_shownTwice.now.free(); g_shownTwice.bare.free(); g_shownTwice.between.free(); g_shownTwice = {}; }
 
@@ -1456,9 +1480,11 @@ int betweenRefreshes() {
     return std::max(1, int(lasts * g_betweenHz / 2 + 0.25f));
 }
 
-void toScreen(IDirect3DDevice9* dev, IDirect3DSurface9* from) {
+void toScreen(IDirect3DDevice9* dev, const frame::Picture& from) {
     IDirect3DSurface9* back = nullptr;
-    if (SUCCEEDED(frame::raw.GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) dev->StretchRect(from, nullptr, back, nullptr, D3DTEXF_NONE);
+    if (FAILED(frame::raw.GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return;
+    if (g_hdr && hdr::scrgb()) frame::toScrgb(dev, from.texture, back);
+    else dev->StretchRect(from.surface, nullptr, back, nullptr, D3DTEXF_NONE);
     drop(back);
 }
 
@@ -1486,8 +1512,8 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     const display_page::Place square = display_page::choosingPeak();
     cfg.levels.test = !g_hdr || square == display_page::Place::No ? 0 : square == display_page::Place::Above ? 0.34f : 0.73f;
     IDirect3DSurface9* const finished = finishedPicture(dev);
-    const bool bare = back && frame::lastPass(dev, finished ? finished : back, finished ? g_shownTwice.bare.surface : nullptr);
-    if (finished) toScreen(dev, finished);
+    const bool bare = back && frame::lastPass(dev, finished ? finished : back, finished ? g_shownTwice.bare.surface : nullptr, g_hdr && hdr::scrgb() && !finished);
+    if (finished) toScreen(dev, g_shownTwice.now);
     if (back) debugFrame(dev, back);
     drop(back);
     const bool twice = upscale::between(dev, bare ? g_shownTwice.now.texture : nullptr, g_shownTwice.bare.texture, g_shownTwice.between.texture);
@@ -1517,10 +1543,10 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     limitFrameRate();
     if (twice) {
         for (int i = betweenRefreshes(); i > 0; i--) {
-            toScreen(dev, g_shownTwice.between.surface);
+            toScreen(dev, g_shownTwice.between);
             o_Present(dev, a, b, w, d);
         }
-        toScreen(dev, finished);
+        toScreen(dev, g_shownTwice.now);
     }
     const HRESULT hr = o_Present(dev, a, b, w, d);
     frame::want(dev, frameWants()); // nothing to do unless something was changed
@@ -1545,6 +1571,7 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, H
                                        IDirect3DDevice9** out) {
     if (!p || p->BackBufferWidth <= 1) return o_CreateDevice(d3d, ad, t, w, fl, p, out);
     g_d3d = d3d;
+    hdr::unlock(d3d);
     g_adapter = ad;
     D3DPRESENT_PARAMETERS mine = *p;
     beforeSwapChain(&mine);

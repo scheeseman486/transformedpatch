@@ -91,13 +91,15 @@ Both need a graphics driver with Vulkan 1.2 or later. The game's motion blur is 
 
 Switch it on with **HDR** in Display, or in the game under **Options › Display Options**, which is in the pause menu too. The brightness levels are set there: the screen's peak, the scene and the interface.
 
+**HDR output** in Display is picked for your system: scRGB on Windows, HDR10 on Linux. You can switch, but HDR10 can look washed out on Windows, and scRGB is untested on Linux.
+
 You need an HDR screen with HDR switched on in the system. On Linux you also need a Wayland desktop and these launch options:
 
 ```
 PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 %command%
 ```
 
-The game's motion blur is never drawn while HDR is on. HDR hasn't been tested on Windows yet.
+The game's motion blur is never drawn while HDR is on. On Windows, HDR has only been tested on one Nvidia laptop so far.
 
 ## Avatar and Mii
 

@@ -158,7 +158,7 @@ IDirect3DPixelShader9 *g_box, *g_viewShader, *g_exposureShader, *g_motionView;
 Picture g_before; // the back buffer after the finishing steps, before the interface; black where there were none
 bool g_beforeUsed;
 Picture g_plain;  // 8-bit, for screenshots
-IDirect3DPixelShader9 *g_out, *g_test, *g_measure, *g_measure2;
+IDirect3DPixelShader9 *g_out, *g_test, *g_toScrgb, *g_measure, *g_measure2;
 Picture g_steps[6]; // for the brightness view: average and highest, each an eighth of the one before, down to 1 x 1
 int g_stepCount;
 IDirect3DSurface9* g_read[3]; // the last of those on its way back, a few frames late
@@ -446,6 +446,7 @@ void release() {
     g_plain.free();
     drop(g_out);
     drop(g_test);
+    drop(g_toScrgb);
     drop(g_measure);
     drop(g_measure2);
     for (auto& p : g_steps) p.free();
@@ -517,11 +518,11 @@ void afterDraw(IDirect3DDevice9* dev) {
     g_swapped.stage = -1;
 }
 
-void hdrPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen) {
+void hdrPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen, float scrgb) {
     const hdr::Levels& l = *g_wants.hdr;
     const float w = float(g_realW), h = float(g_realH), W = float(g_drawW), H = float(g_drawH);
     if (!g_stepCount) {
-        pass(dev, screen, g_out, {g_back.texture, g_before.texture}, {W, H, 1 / W, 1 / H, W / w, H / h, l.menus, l.peak, l.scene, w, h}, false);
+        pass(dev, screen, g_out, {g_back.texture, g_before.texture}, {W, H, 1 / W, 1 / H, W / w, H / h, l.menus, l.peak, l.scene, w, h, scrgb}, false);
         return;
     }
     IDirect3DTexture9* from = g_back.texture;
@@ -550,29 +551,29 @@ void hdrPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen) {
     const float zoom = std::max(1.f, h / 720), pw = floorf(std::min(hdr::kPanelW * zoom, w / 2)), ph = floorf(hdr::kPanelH * zoom);
     IDirect3DTexture9* p = hdr::panel(dev, l, int(pw), int(ph), zoom, g_measured[0], g_measured[1]);
     pass(dev, screen, g_out, {g_back.texture, g_before.texture, p},
-         {W, H, 1 / W, 1 / H, W / w, H / h, l.menus, l.peak, l.scene, w, h, 0, floorf(w - 100 * zoom - pw), floorf(h * 0.9f - ph), 1 / pw, 1 / ph}, false);
+         {W, H, 1 / W, 1 / H, W / w, H / h, l.menus, l.peak, l.scene, w, h, scrgb, floorf(w - 100 * zoom - pw), floorf(h * 0.9f - ph), 1 / pw, 1 / ph}, false);
 }
 
-void testPicture(IDirect3DDevice9* dev, IDirect3DSurface9* screen) {
+void testPicture(IDirect3DDevice9* dev, IDirect3DSurface9* screen, float scrgb) {
     if (!g_test && FAILED(raw.CreatePixelShader(dev, kHdrTest, &g_test))) return;
     const float h = float(g_realH);
     const LONG half = lroundf(h * hdr::kTestSize / 2), x = g_realW / 2, y = lroundf(h * g_wants.hdr->test);
     const RECT r = {x - half, y - half, x + half, y + half};
-    pass(dev, screen, g_test, {}, {0, 0, 0, 0, 0, 0, 0, g_wants.hdr->peak, 0, 2.f * half, 2.f * half}, false, &r);
+    pass(dev, screen, g_test, {}, {0, 0, 0, 0, 0, 0, 0, g_wants.hdr->peak, 0, 2.f * half, 2.f * half, scrgb}, false, &r);
 }
 
-bool lastPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen, IDirect3DSurface9* bare) {
+bool lastPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen, IDirect3DSurface9* bare, bool scrgb) {
     if (!g_back.surface) return false;
     const float w = float(g_realW), h = float(g_realH), W = float(g_drawW), H = float(g_drawH);
     const bool scene = g_beforeUsed;
     if (bare && scene) { // like the ordinary last pass below, so that both are the same wherever there is no interface
-        if (g_out) pass(dev, bare, g_out, {g_before.texture, g_before.texture}, {W, H, 1 / W, 1 / H, W / w, H / h, g_wants.hdr->menus, g_wants.hdr->peak, g_wants.hdr->scene, w, h}, false);
+        if (g_out) pass(dev, bare, g_out, {g_before.texture, g_before.texture}, {W, H, 1 / W, 1 / H, W / w, H / h, g_wants.hdr->menus, g_wants.hdr->peak, g_wants.hdr->scene, w, h, float(scrgb)}, false);
         else pass(dev, bare, g_box, {g_before.texture}, {W, H, 1 / W, 1 / H, W / w, H / h}, false);
     }
     if (g_motionView && motion::picture()) pass(dev, screen, g_motionView, {motion::picture()}, {}, false);
     else if (g_out) {
-        hdrPass(dev, screen);
-        if (g_wants.hdr->test) testPicture(dev, screen);
+        hdrPass(dev, screen, scrgb);
+        if (g_wants.hdr->test) testPicture(dev, screen, scrgb);
     } else if (g_viewShader && g_exposure.texture) pass(dev, screen, g_viewShader, {g_back.texture, g_exposure.texture}, {w, h}, false);
     else pass(dev, screen, g_box, {g_back.texture}, {W, H, 1 / W, 1 / H, W / w, H / h}, false);
     if (scene) dev->ColorFill(g_before.surface, nullptr, 0);
@@ -584,6 +585,10 @@ bool lastPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen, IDirect3DSurface
             o = {};
         }
     return bare && scene;
+}
+
+void toScrgb(IDirect3DDevice9* dev, IDirect3DTexture9* hdr10, IDirect3DSurface9* screen) {
+    if (g_toScrgb || SUCCEEDED(raw.CreatePixelShader(dev, kHdrToScrgb, &g_toScrgb))) pass(dev, screen, g_toScrgb, {hdr10}, {}, false);
 }
 
 IDirect3DSurface9* plainPicture(IDirect3DDevice9* dev) {

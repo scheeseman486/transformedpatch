@@ -93,4 +93,20 @@ std::vector<Adapter> enumerateAdapters() {
     return out;
 }
 
+bool protonShowsHdr() {
+    // Proton gives its programs the host's folders its own Wine files are in: "/home/..." is Z:\\home\\...
+    const std::wstring dirs = win::envVar(L"WINEDLLPATH");
+    bool known = false;
+    for (std::size_t at = 0; at < dirs.size();) {
+        const std::size_t end = std::min(dirs.find(L':', at), dirs.size());
+        std::wstring dir = L"Z:" + dirs.substr(at, end - at) + L"/i386-windows/";
+        std::replace(dir.begin(), dir.end(), L'/', L'\\');
+        if (win::fileExists(dir + L"winewayland.drv"))
+            return true;
+        known = known || win::fileExists(dir + L"ntdll.dll");
+        at = end + 1;
+    }
+    return !known;
+}
+
 } // namespace tl

@@ -1,20 +1,30 @@
 #pragma once
-// HDR10 output. The game draws its scene with real highlights and cuts them off in its last step, so that step is replaced
-// (hdr_curve.hlsl), everything after it keeps them, and the last pass turns the picture into HDR10 (hdr_out.hlsl).
+// HDR output, as HDR10 or scRGB. The game draws its scene with real highlights and cuts them off in its last step, so that step is replaced
+// (hdr_curve.hlsl), everything after it keeps them, and the last pass turns the picture into either (hdr_out.hlsl).
 // Needs DXVK, which has a door for this on the game's own swap chain.
 #include "frame.h"
 
 namespace hdr {
 
+// What the levels can be set to, in nits. HDR10's signal ends at 10000.
+constexpr float kPeakLeast = 400, kPeakMost = 10000, kWhiteLeast = 80, kWhiteMost = 2000;
+constexpr float kPeakUsual = 1000, kWhiteUsual = 400; // the peak if the screen doesn't say, and the default for both whites
+
 struct Levels { // in nits
-    float peak = 1000;   // the brightest the screen can show
-    float scene = 203;   // where the game's own white goes
-    float menus = 203;   // the interface, on its own
-    float test = 0;      // the picture for finding the peak: where its middle is, down the screen (0 to 1). 0: not shown
+    float peak = kPeakUsual;   // the brightest the screen can show
+    float scene = kWhiteUsual; // where the game's own white goes
+    float menus = kWhiteUsual; // the interface, on its own
+    float test = 0;            // the picture for finding the peak: where its middle is, down the screen (0 to 1). 0: not shown
 };
 
+// scRGB: linear, in half floats, twice the size of HDR10's pictures. Chosen once, before there is a device.
+void useScrgb(bool on);
+bool scrgb();
+void unlock(IDirect3D9* d3d); // before the device is made
+D3DFORMAT backBuffer(); // what the swap chain has to be made with
+
 struct Screen {
-    bool takes = false;      // HDR10
+    bool takes = false;      // the output in use
     float peak = 0;          // 0: it doesn't say
 };
 Screen ask(IDirect3DDevice9* dev);

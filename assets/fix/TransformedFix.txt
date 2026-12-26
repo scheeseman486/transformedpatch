@@ -25,6 +25,7 @@ Frame rate
 HDR
   Off by default. Turn it on and set the brightness in the game, under Options or the pause menu's Options,
   in Display Options. Needs an HDR display.
+  The output is scRGB on Windows and HDR10 on Linux. Output= under [HDR] sets one: Auto, HDR10 or scRGB.
   Linux also needs a Wayland desktop and these launch options:
   PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 %command%
 

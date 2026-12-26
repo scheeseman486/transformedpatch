@@ -85,6 +85,7 @@ std::string shortNumber(float v) {
 }
 
 constexpr std::string_view kSkipIntro[] = {"Off", "Allow", "Auto"};
+constexpr std::string_view kHdrOutput[] = {"Auto", "HDR10", "scRGB"};
 
 } // namespace
 
@@ -96,6 +97,15 @@ int skipIntroFromName(std::string_view name) {
 }
 
 std::string_view skipIntroName(int skip) { return kSkipIntro[skip >= 0 && skip < 3 ? skip : 0]; }
+
+int hdrOutputFromName(std::string_view name) {
+    for (int i = 0; i < 3; ++i)
+        if (same(trim(name), kHdrOutput[i]))
+            return i;
+    return -1;
+}
+
+std::string_view hdrOutputName(int output) { return kHdrOutput[output >= 0 && output < 3 ? output : 0]; }
 
 int dlssPresetFromName(std::string_view name) {
     name = trim(name);
@@ -231,6 +241,8 @@ PatchSettings readPatchSettings(std::string_view text) {
         s.skipIntro = skipIntroFromName(*v);  // anything else: Allow, as the patch does
     if (const auto n = number(text, "HDR", "Enabled"))
         s.hdr = *n == 1;  // likewise
+    if (const auto v = value(text, "HDR", "Output"))
+        s.hdrOutput = std::max(hdrOutputFromName(*v), 0);
     s.renderScale = std::clamp(number(text, "Graphics", "RenderScale").value_or(s.renderScale), 1.0f, 4.0f);
     whole("Graphics", "AnisotropicFiltering", s.anisotropic, 0, 16);
     whole("Graphics", "ShadowMapSize", s.shadowMapSize, 1024, 4096);
@@ -264,6 +276,8 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     if (was.skipIntro != now.skipIntro)
         out = setIniValue(out, "Startup", "SkipIntro", skipIntroName(now.skipIntro));
     put("HDR", "Enabled", n(was.hdr), n(now.hdr));
+    if (was.hdrOutput != now.hdrOutput)
+        out = setIniValue(out, "HDR", "Output", hdrOutputName(now.hdrOutput));
     put("Graphics", "RenderScale", was.renderScale, now.renderScale);
     put("Graphics", "AnisotropicFiltering", n(was.anisotropic), n(now.anisotropic));
     put("Graphics", "ShadowMapSize", n(was.shadowMapSize), n(now.shadowMapSize));

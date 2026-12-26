@@ -26,4 +26,8 @@ std::vector<Adapter> enumerateAdapters();
 // above leaves out on Windows. For a worker thread too.
 std::vector<std::string> graphicsCards();
 
+// Whether the Proton the launcher runs under can show HDR at all. That takes Wayland, which Valve's has no driver for,
+// while GE-Proton's and others do. True where it can't be told, and on Windows.
+bool protonShowsHdr();
+
 } // namespace tl

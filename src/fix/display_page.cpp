@@ -83,14 +83,18 @@ Settings g_now, g_before;
 
 bool slider(int row) { return row == kPeak || row == kScene || row == kInterface; }
 float& level(int row) { return row == kPeak ? g_now.levels.peak : row == kScene ? g_now.levels.scene : g_now.levels.menus; }
+struct Range { float least, most, step, usual; }; // usual: the default, which the slider has to stop at
+const Range& range(int row) {
+    static constexpr Range kPeaks = {hdr::kPeakLeast, hdr::kPeakMost, 10, hdr::kPeakUsual}, kWhites = {hdr::kWhiteLeast, hdr::kWhiteMost, 1, hdr::kWhiteUsual};
+    return row == kPeak ? kPeaks : kWhites;
+}
+int place(const Range& r, float n) { return std::clamp(int(lroundf(logf(n / r.least) / logf(r.most / r.least) * 100)), 0, 100); }
 float nits(int row, int position) {
-    if (row == kPeak) return roundf(40 * powf(10, position / 100.f)) * 10;  // 400 to 4000, with 1000 on the way
-    return roundf(80 * powf(5, position / 100.f));                          // 80 to 400, with 203
+    const Range& r = range(row);
+    if (position == place(r, r.usual)) return r.usual;
+    return roundf(r.least * powf(r.most / r.least, position / 100.f) / r.step) * r.step;
 }
-int position(int row) {
-    const float n = level(row), p = row == kPeak ? log10f(n / 400) * 100 : logf(n / 80) / logf(5) * 100;
-    return std::clamp(int(lroundf(p)), 0, 100);
-}
+int position(int row) { return place(range(row), level(row)); }
 int value(int row) { return row == kHdr ? g_now.hdr : row == kView ? g_now.view : position(row); }
 int rows() { return g_host.offered() ? kRows : 1; }
 

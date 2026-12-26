@@ -86,6 +86,8 @@ struct AppState {
     std::vector<Adapter> adapters;
     std::vector<std::string> cards;  // every graphics card, also one without a screen
     bool adaptersReady = false;
+    bool wine = false;         // Proton, so Linux
+    bool protonHdr = true;     // see protonShowsHdr
     std::vector<PadView> pads;
     bool padsReady = false;   // DirectInput has been asked at least once
     bool steamInput = false;  // Steam's virtual pads are present

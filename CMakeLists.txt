@@ -122,7 +122,7 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/shaders.h"
     kContact "${fx}/contact.hlsl" 0 kContactBlur "${fx}/contact.hlsl" 1 kContactWay "${fx}/contact.hlsl" 2 kContactOff "${fx}/contact.hlsl" 3 kContactOn "${fx}/contact.hlsl" 4 kContactBelow "${fx}/contact.hlsl" 10 kContactGround "${fx}/contact.hlsl" 11 kContactFound "${fx}/contact.hlsl" 9 kContactHid "${fx}/contact.hlsl" 14 kContactSun "${fx}/contact.hlsl" 5 kContactMoving "${fx}/contact.hlsl" 6 kContactMask "${fx}/contact.hlsl" 7 kContactLeft "${fx}/contact.hlsl" 8 kContactEarly "${fx}/contact.hlsl" 12 kOverlayPut "${fx}/contact.hlsl" 13 kOverlayAll "${fx}/overlay.hlsl" 0
     kHdrCurve "${fx}/hdr_curve.hlsl" 0 kHdrPicture "${fx}/hdr_interface.hlsl" 0 kHdrFlat "${fx}/hdr_interface.hlsl" 1
     kHdrOut "${fx}/hdr_out.hlsl" 0 kHdrView "${fx}/hdr_out.hlsl" 1 kHdrMeasure "${fx}/hdr_out.hlsl" 2 kHdrMeasure2 "${fx}/hdr_out.hlsl" 3
-    kHdrTest "${fx}/hdr_out.hlsl" 4 kHdrPortal "${fx}/hdr_portal.hlsl" 0
+    kHdrTest "${fx}/hdr_out.hlsl" 4 kHdrToScrgb "${fx}/hdr_out.hlsl" 5 kHdrPortal "${fx}/hdr_portal.hlsl" 0
   COMMAND ${CMAKE_COMMAND} -E rename generated/shaders.tmp generated/shaders.h
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
   DEPENDS compile_shader "${fx}/box.hlsl" "${fx}/shadow.hlsl" "${fx}/aoblur.hlsl" "${fx}/view.hlsl" "${fx}/exposure.hlsl" "${fx}/motion_view.hlsl"

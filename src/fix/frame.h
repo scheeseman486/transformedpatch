@@ -91,8 +91,8 @@ struct Wants {
     D3DFORMAT format = D3DFMT_UNKNOWN; // of those; unknown is the game's own
     View view = View::None;
     bool temporal = false;             // antialiasing over time: no motion blur, and no FXAA on top. Needs `own`
-    const hdr::Levels* hdr = nullptr; // HDR10, with these levels, which may change at any time. Needs `own` and a float format
-    bool gameCurve = false;           // for tests: HDR10, but with the game's own brightness curve
+    const hdr::Levels* hdr = nullptr; // HDR, with these levels, which may change at any time. Needs `own` and a float format
+    bool gameCurve = false;           // for tests: HDR, but with the game's own brightness curve
     bool fxaa = false;                // with `temporal`: keep FXAA, since nothing else smooths the edges
     bool bare = false;                // keep the picture from before the interface. Needs `own`
 };
@@ -115,7 +115,9 @@ void beforeDraw(IDirect3DDevice9* dev);
 void afterDraw(IDirect3DDevice9* dev);
 
 // Before Present. `bare`: gets the same without the interface. Returns whether it did: not in menus, which have no scene.
-bool lastPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen, IDirect3DSurface9* bare = nullptr);
+// `scrgb`: with HDR, in scRGB instead of HDR10.
+bool lastPass(IDirect3DDevice9* dev, IDirect3DSurface9* screen, IDirect3DSurface9* bare, bool scrgb);
+void toScrgb(IDirect3DDevice9* dev, IDirect3DTexture9* hdr10, IDirect3DSurface9* screen); // a finished picture of the same size
 // With HDR: the finished picture as an ordinary 8-bit one, for screenshots, since the screen's own is no use for that.
 IDirect3DSurface9* plainPicture(IDirect3DDevice9* dev);
 
