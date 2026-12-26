@@ -6,6 +6,7 @@
 // - As d3d9.dll beside the game (older installs, and the tests): it chains to DXVK or the system Direct3D 9. Proton already
 //   prefers a d3d9.dll in the game folder, so no launch options are needed there.
 #include <windows.h>
+#include <string.h>
 #include <wchar.h>
 
 namespace {
@@ -27,14 +28,43 @@ bool patchOn() {
     return GetPrivateProfileIntW(L"Patch", L"Enabled", 1, path) != 0;
 }
 
+// Whether the player's own dxvk.conf (or the file they named instead) says something about `key`.
+bool confHas(const char* key) {
+    wchar_t path[MAX_PATH * 2];
+    if (!GetEnvironmentVariableW(L"DXVK_CONFIG_FILE", path, MAX_PATH)) {
+        gameFolder(path);
+        wcscat(path, L"dxvk.conf");
+    }
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    static char text[65536];
+    DWORD got = 0;
+    if (!ReadFile(f, text, sizeof text - 1, &got, nullptr)) got = 0;
+    CloseHandle(f);
+    text[got] = 0;
+    return strstr(text, key) != nullptr;
+}
+
+// The bundled DXVK. From 2.5.2 on DXVK blocks exclusive fullscreen on Windows unless told otherwise, and there HDR10 needs it
+// (a white screen without). So allow it, as 2.5.1 did. What the player set in dxvk.conf or DXVK_CONFIG wins.
+HMODULE loadBundled() {
+    if (!confHas("dxvk.allowFse")) {
+        static wchar_t all[32768];
+        wcscpy(all, L"dxvk.allowFse = True;"); // first: of two values for one setting DXVK takes the later
+        const DWORD n = DWORD(wcslen(all)), room = DWORD(sizeof all / sizeof *all) - n;
+        const DWORD theirs = GetEnvironmentVariableW(L"DXVK_CONFIG", all + n, room);
+        if (theirs < room) SetEnvironmentVariableW(L"DXVK_CONFIG", all);
+    }
+    wchar_t path[MAX_PATH * 2];
+    gameFolder(path);
+    wcscat(path, L"dxvk\\d3d9.dll");
+    return LoadLibraryW(path);
+}
+
 BOOL CALLBACK loadReal(PINIT_ONCE, PVOID, PVOID*) {
     wchar_t path[MAX_PATH * 2];
     // Proton brings its own DXVK. On Windows use the bundled one, unless the patch is switched off.
-    if (!isWine() && patchOn()) {
-        gameFolder(path);
-        wcscat(path, L"dxvk\\d3d9.dll");
-        g_real = LoadLibraryW(path);
-    }
+    if (!isWine() && patchOn()) g_real = loadBundled();
     if (!g_real) {
         GetSystemDirectoryW(path, MAX_PATH);
         wcscat(path, L"\\d3d9.dll");
@@ -78,10 +108,7 @@ void restoreImportDirectory() {
 // the system's d3d9.dll already is DXVK. Runs before the patch, which hooks Direct3DCreate9 through the same slots.
 void useBundledDxvk() {
     if (isWine() || !patchOn()) return;
-    wchar_t path[MAX_PATH * 2];
-    gameFolder(path);
-    wcscat(path, L"dxvk\\d3d9.dll");
-    HMODULE dxvk = LoadLibraryW(path);
+    HMODULE dxvk = loadBundled();
     if (!dxvk) return;
     auto* exe = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
     const IMAGE_DATA_DIRECTORY dir = headersOf(exe)->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];

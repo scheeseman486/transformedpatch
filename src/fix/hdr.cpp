@@ -49,7 +49,7 @@ bool scrgb() { return g_scrgb; }
 
 // DXVK refuses a back buffer in half floats unless told before. Newer versions want to hear it on the Direct3D object, and before
 // the device is made: later, the buffer is taken but the screen gets it as plain sRGB. There the swap chain's own call does nothing.
-// The one we ship for Windows (2.5.1) has only the swap chain's (ask).
+// The one we ship for Windows (2.7.1) has only the swap chain's (ask).
 void unlock(IDirect3D9* d3d) {
     InterfaceExt* ext = nullptr;
     if (!g_scrgb || !d3d || FAILED(d3d->QueryInterface(kInterfaceExt, reinterpret_cast<void**>(&ext))) || !ext) return;

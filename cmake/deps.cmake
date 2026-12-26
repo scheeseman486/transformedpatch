@@ -33,8 +33,8 @@ tl_fetch(freetype https://download.savannah.gnu.org/releases/freetype/freetype-2
   93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5)
 tl_fetch(libwebp https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz
   e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564)
-tl_fetch(dxvk https://github.com/doitsujin/dxvk/releases/download/v2.5.1/dxvk-2.5.1.tar.gz
-  eb27507e9b1d4aa5439605d241bb97584c13a7589b885a0df5c4da091194d842)
+tl_fetch(dxvk https://github.com/doitsujin/dxvk/releases/download/v2.7.1/dxvk-2.7.1.tar.gz
+  d85ce7c79f57ecd765aaa1b9e7007cb875e6fde9f6d331df799bce73d513ce87)
 
 # ---- SDL3: static, with only what the launcher uses (window, events, renderer, gamepads,
 # the system's file prompt).

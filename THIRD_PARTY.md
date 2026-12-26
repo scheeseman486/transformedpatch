@@ -73,7 +73,7 @@ The copies in `assets/fonts/` are subsets: Latin (Basic Latin, Latin-1, Œ œ Ÿ
 
 | Program | Version | Licence | Source |
 |---|---|---|---|
-| DXVK, its 32-bit `d3d9.dll` only, unmodified, as `dxvk\d3d9.dll` | 2.5.1 | zlib | https://github.com/doitsujin/dxvk, release v2.5.1 |
+| DXVK, its 32-bit `d3d9.dll` only, unmodified, as `dxvk\d3d9.dll` | 2.7.1 | zlib | https://github.com/doitsujin/dxvk, release v2.7.1 |
 | AMD FidelityFX SDK: `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` (FSR), unmodified, in `upscalers\` | 2.4.0 | AMD's own: binaries may be passed on with its notice, no reverse engineering | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, release v2.4.0 |
 
 The build downloads DXVK's official release archive, checked by SHA-256 (`cmake/deps.cmake`). The fix's loader uses it on Windows only; under Proton the game uses Proton's own DXVK. AMD's files come from its release archive too, with AMD's full licence text beside them in the zip. The launcher never writes or removes any of these, so users can supply their own.
