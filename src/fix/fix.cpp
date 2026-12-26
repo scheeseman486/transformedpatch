@@ -17,6 +17,7 @@
 #include "data_folder.h"
 #include "frame.h"
 #include "hdr.h"
+#include "intro.h"
 #include "motion.h"
 #include "motion_shaders.h"
 #include "particles.h"
@@ -48,6 +49,7 @@ struct Config {
     bool hdr, hdrGameCurve;
     int hdrPeak; // 0: what the screen says
     hdr::Levels levels;
+    int skipIntro; // as tl::PatchSettings has it
     bool online;
     int rateTest; // seconds between switching the online frame rate on and off, for tests
 } cfg;
@@ -79,29 +81,40 @@ float iniFloat(const wchar_t* s, const wchar_t* k, float d) {
 }
 int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-// [Graphics] DlssPreset, read as the launcher reads it (core/patch_settings). K unless set: L is sharper on a road that
-// rushes towards the camera, but costs about as much as supersampling.
-int dlssPreset() {
+// A setting that is a word. They are read as the launcher reads them (core/patch_settings).
+std::string iniWord(const wchar_t* section, const wchar_t* key) {
     wchar_t b[16];
-    GetPrivateProfileStringW(L"Graphics", L"DlssPreset", L"", b, 16, g_ini);
-    char s[16];
-    for (int i = 0; i < 16; ++i) s[i] = b[i] < 128 ? char(b[i]) : '?';
-    const int preset = s[0] ? tl::dlssPresetFromName(s) : tl::PatchSettings{}.dlssPreset;
+    GetPrivateProfileStringW(section, key, L"", b, 16, g_ini);
+    std::string s;
+    for (const wchar_t* c = b; *c; ++c) s += *c < 128 ? char(*c) : '?';
+    return s;
+}
+
+// [Graphics] DlssPreset. K unless set: L is sharper on a road that rushes towards the camera, but costs about as much as
+// supersampling.
+int dlssPreset() {
+    const std::string s = iniWord(L"Graphics", L"DlssPreset");
+    const int preset = s.empty() ? tl::PatchSettings{}.dlssPreset : tl::dlssPresetFromName(s);
     if (preset >= 0) return preset;
-    logf("DlssPreset=%s isn't J, K, L, M or Auto: using K", s);
+    logf("DlssPreset=%s isn't J, K, L, M or Auto: using K", s.c_str());
     return tl::PatchSettings{}.dlssPreset;
 }
 
-// [Graphics] Upscaling likewise, as the share of the screen's width and height that the scene is drawn at.
+int skipIntro() {
+    const std::string s = iniWord(L"Startup", L"SkipIntro");
+    const int skip = s.empty() ? tl::PatchSettings{}.skipIntro : tl::skipIntroFromName(s);
+    if (skip >= 0) return skip;
+    logf("SkipIntro=%s isn't Off, Allow or Auto: using Allow", s.c_str());
+    return tl::PatchSettings{}.skipIntro;
+}
+
+// [Graphics] Upscaling, as the share of the screen's width and height that the scene is drawn at.
 float upscalingShare(int upscaler) {
-    wchar_t b[16];
-    GetPrivateProfileStringW(L"Graphics", L"Upscaling", L"Off", b, 16, g_ini);
-    char s[16];
-    for (int i = 0; i < 16; ++i) s[i] = b[i] < 128 ? char(b[i]) : '?';
+    const std::string s = iniWord(L"Graphics", L"Upscaling");
     tl::PatchSettings p;
     p.upscaler = upscaler;
-    p.upscaling = tl::upscalingFromName(s);
-    if (p.upscaling < 0) logf("Upscaling=%s isn't Off, Quality, Balanced or Performance: off", s);
+    p.upscaling = s.empty() ? 0 : tl::upscalingFromName(s);
+    if (p.upscaling < 0) logf("Upscaling=%s isn't Off, Quality, Balanced or Performance: off", s.c_str());
     return tl::upscalingShare(p);
 }
 
@@ -122,6 +135,7 @@ void loadConfig() {
     cfg.smoothShadows = iniInt(L"Graphics", L"SmoothShadows", 1);
     cfg.smoothAo = iniInt(L"Graphics", L"SmoothOcclusion", 1);
     cfg.trackDecals = iniInt(L"Graphics", L"FixTrackDecals", 1);
+    cfg.skipIntro = skipIntro();
     cfg.online = iniInt(L"Online", L"Enabled", 0) == 1;
     cfg.rateTest = iniInt(L"Debug", L"OnlineRateTest", 0);
     cfg.trace = iniInt(L"Debug", L"Trace", 0);
@@ -1847,6 +1861,8 @@ void patchCode() {
         const BYTE now[] = {0xba, 0x3f, 0, 0, 0x40, 0x39, 0x50, 0x08, 0xeb, 0x03};
         if (poke(0x53bc3c, now, was, 10, "track decals")) logf("track decals: ok");
     }
+    logf("skipping the intro: %s, %s", std::string(tl::skipIntroName(cfg.skipIntro)).c_str(),
+         intro::install(intro::Skip(cfg.skipIntro), {poke, hookCall, redirect}, logf, cfg.trace) ? "ok" : "INCOMPLETE");
     if (!iniInt(L"Debug", L"OwnMenus", 0)) logf("display options: %s", display_page::install({hdrOffered, displayNow, displayApply, displayKeep}, poke) ? "ok" : "unexpected code, left out");
     if (!iniInt(L"Debug", L"OwnBrightness", 0)) patchBrightness();
     if (cfg.motion) motion::want(motion::install({poke, hookCall}, logf));

@@ -18,6 +18,7 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 - **Real HDR output** using the game's own internal 16-bit HDR rendering. In-game HDR menu for separate brightness for the scene and the interface. Off by default.
 - **WiiU Mii and Xbox 360 Avatar racers added to the roster** requires a copy of the Xbox 360 version. Doesn't overwrite existing racers.
 - **Hatsune Miku as an extra racer**, with integrated downloader and installer in the launcher utilizing the mods on GameBanana.
+- **Skippable logos, intro and credits** with the press of a button, or automatically, straight to the main menu.
 - **A few other smaller fixes here and there** like explicit support for anisotropic filtering and full detail split-screen.
 
 You need a legally owned copy of the game on Steam. Transformed Patch contains no game code or game data.

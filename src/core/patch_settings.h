@@ -25,12 +25,17 @@ struct PatchSettings {
     bool dpiAware = true;
     bool hdr = false;  // its brightness levels are set in the game
     bool buttonIcons = true;  // the game's prompts follow Player 1's pad; off: always Xbox
+    int skipIntro = 1;  // logos, licence screen and opening movie: 0 as the game has it, 1 a button skips them, 2 none of it
     int upscaler = 0;    // anti-aliasing in place of the game's FXAA: 0 none, 1 FSR, 2 DLSS (3: a copy, for tests)
     int dlssPreset = 11;  // DLSS's model, as its library counts them: see dlssPresetFromName. 11 is K
     int upscaling = 0;    // how much smaller than the screen FSR and DLSS get the scene: see upscalingFromName
 
     friend bool operator==(const PatchSettings&, const PatchSettings&) = default;
 };
+
+// [Startup] SkipIntro: Off (0), Allow (1) or Auto (2). Any case. -1 for anything else.
+int skipIntroFromName(std::string_view name);
+std::string_view skipIntroName(int skip);  // "Off" for anything else
 
 // [Graphics] DlssPreset: one of DLSS's models by its letter, J, K, L or M (10 to 13, as its library counts
 // them), or Auto (0) for Nvidia's own choice. Any case. -1 for anything else.

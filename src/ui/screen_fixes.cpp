@@ -32,6 +32,9 @@ void drawFixes(Ctx& c) {
     p.dpiAware = switchRow(c, makeId("dpi"), {x, y, w, 60}, "Ignore Windows scaling", p.dpiAware);
     y += 70;
     p.buttonIcons = switchRow(c, makeId("icons"), {x, y, w, 60}, "Match controller glyphs to Player 1's controller", p.buttonIcons);
+    y += 70;
+    static const char* const kSkip[] = {"Off", "Allow Skip", "Auto Skip"};
+    p.skipIntro = optionRow(c, makeId("skipintro"), {x, y, w, 60}, "Skip logos, intro and credits", kSkip, p.skipIntro, 14);
 
     if (!(p == before))
         prof.patchDirty = true;

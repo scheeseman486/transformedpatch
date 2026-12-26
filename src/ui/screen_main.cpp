@@ -101,10 +101,10 @@ void menuButton(Ctx& c, Rect r) {
         c.st.launchMenu = true;
 }
 
-// How many of the Fixes page's switches are on.
+// How many of the Fixes page's settings are on.
 std::string fixesValue(const PatchSettings& p) {
-    const int on = p.fixTrackDecals + p.dpiAware + p.buttonIcons;
-    return on == 3 ? "All on" : on == 0 ? "All off" : std::to_string(on) + " of 3 on";
+    const int on = p.fixTrackDecals + p.dpiAware + p.buttonIcons + (p.skipIntro != 0);
+    return on == 4 ? "All on" : on == 0 ? "All off" : std::to_string(on) + " of 4 on";
 }
 
 const char* modsValue(const AppState& st) {

@@ -84,7 +84,18 @@ std::string shortNumber(float v) {
     return buf;
 }
 
+constexpr std::string_view kSkipIntro[] = {"Off", "Allow", "Auto"};
+
 } // namespace
+
+int skipIntroFromName(std::string_view name) {
+    for (int i = 0; i < 3; ++i)
+        if (same(trim(name), kSkipIntro[i]))
+            return i;
+    return -1;
+}
+
+std::string_view skipIntroName(int skip) { return kSkipIntro[skip >= 0 && skip < 3 ? skip : 0]; }
 
 int dlssPresetFromName(std::string_view name) {
     name = trim(name);
@@ -216,6 +227,8 @@ PatchSettings readPatchSettings(std::string_view text) {
         s.frameRate = std::max(s.frameRate, 30);
     flag("Display", "DpiAware", s.dpiAware);
     flag("Display", "ButtonIcons", s.buttonIcons);
+    if (const auto v = value(text, "Startup", "SkipIntro"); v && skipIntroFromName(*v) >= 0)
+        s.skipIntro = skipIntroFromName(*v);  // anything else: Allow, as the patch does
     if (const auto n = number(text, "HDR", "Enabled"))
         s.hdr = *n == 1;  // likewise
     s.renderScale = std::clamp(number(text, "Graphics", "RenderScale").value_or(s.renderScale), 1.0f, 4.0f);
@@ -248,6 +261,8 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     put("Display", "FrameRate", n(was.frameRate), n(now.frameRate));
     put("Display", "DpiAware", n(was.dpiAware), n(now.dpiAware));
     put("Display", "ButtonIcons", n(was.buttonIcons), n(now.buttonIcons));
+    if (was.skipIntro != now.skipIntro)
+        out = setIniValue(out, "Startup", "SkipIntro", skipIntroName(now.skipIntro));
     put("HDR", "Enabled", n(was.hdr), n(now.hdr));
     put("Graphics", "RenderScale", was.renderScale, now.renderScale);
     put("Graphics", "AnisotropicFiltering", n(was.anisotropic), n(now.anisotropic));
