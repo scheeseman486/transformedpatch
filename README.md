@@ -47,6 +47,14 @@ Mouse cursor, keyboard or a controller works fine. Touch is untested, but *shoul
 
 You need the Steam version of the game, on 64-bit Windows 10 or 11, or on Linux with **GE-Proton 11-1 or newer** (required for HDR, Valve's Proton doesn't work).
 
+**On Windows** you also need a graphics card and driver that DXVK 2.7 supports:
+
+- **Nvidia:** GTX 750 Ti, GTX 900 series or newer, with driver 546.09 or newer.
+- **AMD:** RX 5000 series or newer, with driver 23.12.1 or newer. RX 400, RX 500 and Vega only work with some of AMD's last drivers for them, so try the newest one.
+- **Intel:** Arc, or the graphics in an 11th generation Core or newer, with a driver from mid-2024 or newer.
+
+With anything older, the patched game closes while it starts. You can put the `d3d9.dll` from the `x32` folder of [DXVK 2.5.1](https://github.com/doitsujin/dxvk/releases/tag/v2.5.1) into the game's `dxvk` folder instead, again after each update of the patch.
+
 1. Download the latest version of Transformed Patch.
 2. In the game folder (in Steam: right-click the game › Manage › Browse local files), rename the original `Launcher.exe` to `Launcher.original.exe` or feel free to send the file to the sun.
 3. Extract everything from the zip into the game folder.
