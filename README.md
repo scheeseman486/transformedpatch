@@ -10,20 +10,21 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 - **Increased shadow draw distance** up to a 10x increase, when at max it's effectively impossible to see any shadow boundary. Rogue's Landing looks gorgeous.
 - **Enhanced shadow and ambient occlusion filtering** eliminating grainy shadows.
 - **Smoother shadow fade** eliminating the obvious shadow cut-off boundary.
+- **Shadows hitting water are now filtered properly**
 - **Seriously, shadows look so much better now** oh my god.
 - **Full LOD at all distances**
 - **Application native supersampling** FXAA remains but if you have the GPU horsepower, this cleans up aliasing substantially.
 - **DLSS and FSR** antialiasing and upscaling, with motion vectors taken from the game itself. DLSS needs an Nvidia RTX card; FSR works on any graphics card.
-- **HDR output** with real highlights from the game's own lighting, separate brightness for the scene and the interface, and settings you can change mid-race. Off by default.
+- **Real HDR output** using the game's own internal 10-bit output. In-game HDR menu for separate brightness for the scene and the interface. Off by default.
 - **WiiU Mii and Xbox 360 Avatar racers added to the roster** requires a copy of the Xbox 360 version. Doesn't overwrite existing racers.
-- **Hatsune Miku as an extra racer**, downloaded and installed for you from two mods on GameBanana. Danica Patrick stays.
+- **Hatsune Miku as an extra racer**, with integrated downloader and installer in the launcher utilizing the mods on GameBanana.
 - **A few other smaller fixes here and there** like explicit support for anisotropic filtering and full detail split-screen.
 
 You need a legally owned copy of the game on Steam. Transformed Patch contains no game code or game data.
 
 It has two parts, in one download:
 
-- **Transformed Launcher** replaces the game's rather busted `Launcher.exe` (which isn't actually a launcher lol). The new launcher replicates the functionality of the original configuration utility, but with a new, more controller friendly fullscreen UI. It also sets up Transformed Fix, holds its settings and starts the game with it.
+- **Transformed Launcher** replaces the game's rather busted `Launcher.exe` (which isn't actually a launcher lol). The new launcher replicates the functionality of the original configuration utility, but with a new, more controller friendly fullscreen UI. It also sets up Transformed Fix.
 - **Transformed Fix** is a patch that fixes bugs and enhances the game as it runs, without changing the game's files: unlocked frame rate, DLSS and FSR, HDR, supersampling, anisotropic filtering, arbitrary aspect ratio, *much* better shadows and ambient occlusion, full-detail LODs.
 
 ## The new launcher
@@ -31,19 +32,19 @@ It has two parts, in one download:
 The original game's launcher was pretty broken. Controller support was "handled" using mouse emulation and it's been known to crash on some setups. The new launcher is entirely new, runs at desktop resolution in fullscreen by default and has more traditional controller input. It also contains the patch, the Avatar/Mii racer importer and the Hatsune Miku installer.
 
 - **Display:** Resolution, frame rate, V-Sync, HDR and split-screen, plus anti-aliasing (FXAA, FSR or DLSS), upscaling and supersampling.
-- **Quality:** The game's detail options together with the patch's better models, shadows and ambient occlusion. One button brings the recommended settings back.
+- **Quality:** The game's detail options together with high LOD fixes, shadows and ambient occlusion.
 - **Fixes:** A switch for each bug fix.
-- **Mods:** Imports the Avatar and Mii racers from your own Xbox 360 copy of the game, adds Hatsune Miku (see below), and switches patched online play on.
+- **Mods:** Imports the Avatar and Mii racers from your own Xbox 360 copy of the game, adds Hatsune Miku (see below), and an option for patched online play.
 - **Controls:** Controllers are detected and bound automatically, with button prompts for Xbox, PlayStation and Nintendo layouts. Race controls can be rebound on each controller and the keyboard; menu buttons cannot be rebound for the moment.
 - **Settings:** allows you to configure the game's language, set an auto launch countdown and change the launcher's own window config (fullscreen or windowed).
 
-The menu button next to **Launch** has **Launch unpatched**, which starts the game exactly as shipped, for official online play. Nothing of the patch is in it, so there is nothing to switch off first.
+The menu button next to **Launch** has **Launch unpatched**, which starts the game exactly as shipped, for official online play. Running it this way avoids hooking into the game executable entirely and from this release forward, any mods/patches that are supplied through Transformed Launcher are located separately from the main game's datafiles.
 
 Mouse cursor, keyboard or a controller works fine. Touch is untested, but *should* work. Let me know!
 
 ## Install
 
-You need the Steam version of the game, on 64-bit Windows 10 or 11, or on Linux with **GE-Proton 11-1 or newer**.
+You need the Steam version of the game, on 64-bit Windows 10 or 11, or on Linux with **GE-Proton 11-1 or newer** (required for HDR, Valve's Proton doesn't work).
 
 1. Download the latest version of Transformed Patch.
 2. In the game folder (in Steam: right-click the game › Manage › Browse local files), rename the original `Launcher.exe` to `Launcher.original.exe` or feel free to send the file to the sun.
@@ -74,6 +75,8 @@ To remove everything, delete `Launcher.exe`, `LauncherArt.pak`, the `Transformed
 
 Online play is disabled while the patch is on, unless you switch on **Enable patched online play (no VAC)** in Mods (`Enabled=1` under `[Online]`). Then you only meet others who have the patch and the same added racers and tracks, on servers without VAC. Can't find each other? Compare the **match code** under the switch: it must be the same for everyone. It is new and little tested. The game runs at 60 fps online and goes back to your frame rate afterwards.
 
+When playing the game unpatched, online should work as normal.
+
 ## DLSS and FSR
 
 Choose one under **Anti-aliasing** in Display. With **Upscaling** off they only smooth edges. Quality, Balanced and Performance also draw the scene smaller, for a higher frame rate. The interface always stays at full resolution.
@@ -81,7 +84,7 @@ Choose one under **Anti-aliasing** in Display. With **Upscaling** off they only 
 - **FSR** comes with the patch and works on any graphics card.
 - **DLSS** needs an Nvidia RTX card and a file of Nvidia's that isn't in the zip. Choose **Download and install** in Display, and the launcher gets it from Nvidia's GitHub page (59 MB).
 
-Both need a graphics driver with Vulkan 1.2 or later. If one can't start, the game uses FXAA instead. The game's motion blur is never drawn while DLSS or FSR is on. They have only been tested on Linux with an Nvidia card so far. Reports from Windows, AMD and Intel are welcome!
+Both need a graphics driver with Vulkan 1.2 or later. The game's motion blur is never drawn while DLSS or FSR is on. They have only been tested on Linux with an Nvidia card so far. Reports from Windows, AMD and Intel are welcome!
 
 ## HDR
 
