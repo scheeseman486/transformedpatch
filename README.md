@@ -14,7 +14,7 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 - **Seriously, shadows look so much better now** oh my god.
 - **Full LOD at all distances**
 - **Application native supersampling** FXAA remains, but if you have the GPU horsepower this results in the best image quality.
-- **DLSS and FSR** antialiasing and upscaling, with motion vectors taken from the game itself. Cheaper than supersampling and visually great to my eye. DLSS needs an Nvidia RTX card; FSR works on any graphics card.
+- **DLSS and FSR** antialiasing and upscaling, with motion vectors taken from the game itself. Cheaper than supersampling and visually great to my eye. DLSS needs an Nvidia RTX card; FSR works on any graphics card the patch runs on.
 - **Real HDR output** using the game's own internal 16-bit HDR rendering. In-game HDR menu for separate brightness for the scene and the interface. Off by default.
 - **WiiU Mii and Xbox 360 Avatar racers added to the roster** requires a copy of the Xbox 360 version. Doesn't overwrite existing racers.
 - **Hatsune Miku as an extra racer**, with integrated downloader and installer in the launcher utilizing the mods on GameBanana.
@@ -39,11 +39,11 @@ The original game's launcher was pretty broken. Controller support was "handled"
 - **Controls:** Controllers are detected and bound automatically, with button prompts for Xbox, PlayStation and Nintendo layouts. Race controls can be rebound on each controller and the keyboard; menu buttons cannot be rebound for the moment.
 - **Settings:** allows you to configure the game's language, set an auto launch countdown and change the launcher's own window config (fullscreen or windowed).
 
-The menu button next to **Launch** has **Launch unpatched**, which starts the game exactly as shipped, for official online play. Running it this way avoids hooking into the game executable entirely and from this release forward, any mods/patches that are supplied through Transformed Launcher are located separately from the main game's datafiles.
+The menu button next to **Launch** has **Launch unpatched**, which starts the game exactly as shipped, for official online play. Running it this way avoids hooking into the game executable entirely, and since 0.7 any mods/patches that are supplied through Transformed Launcher are located separately from the main game's datafiles.
 
 Mouse cursor, keyboard or a controller works fine. Touch is untested, but *should* work. Let me know!
 
-## Install
+## Requirements
 
 You need the Steam version of the game, on 64-bit Windows 10 or 11, or on Linux with **GE-Proton 11-1 or newer** (required for HDR, Valve's Proton doesn't work).
 
@@ -54,6 +54,8 @@ You need the Steam version of the game, on 64-bit Windows 10 or 11, or on Linux 
 - **Intel:** Arc, or the graphics in an 11th generation Core or newer, with a driver from mid-2024 or newer.
 
 With anything older, the patched game closes while it starts. You can put the `d3d9.dll` from the `x32` folder of [DXVK 2.5.1](https://github.com/doitsujin/dxvk/releases/tag/v2.5.1) into the game's `dxvk` folder instead, again after each update of the patch.
+
+## Install
 
 1. Download the latest version of Transformed Patch.
 2. In the game folder (in Steam: right-click the game › Manage › Browse local files), rename the original `Launcher.exe` to `Launcher.original.exe` or feel free to send the file to the sun.
@@ -76,7 +78,7 @@ The game's own files are never changed. Beside the game:
 - `TransformedPatch\`: the patch and the added racers. The launcher makes this folder and keeps it up to date;
 - `TransformedFix.ini`, the patch's settings, `TransformedFix.txt` and `TransformedFix.log`;
 - `upscalers\`: AMD's FSR files, the program that runs FSR and DLSS, and Nvidia's DLSS file once you have downloaded it;
-- `dxvk\d3d9.dll`: DXVK, used on Windows only (Proton uses its own). You can put your own there instead; the launcher never touches it.
+- `dxvk\d3d9.dll`: DXVK, used on Windows only (Proton uses its own). You can put your own there instead. The launcher never touches it, but extracting an update replaces it.
 
 To remove everything, delete `Launcher.exe`, `LauncherArt.pak`, the `TransformedPatch`, `upscalers` and `dxvk` folders and every file whose name starts with `TransformedFix`. If you renamed the original launcher, give it its name back.
 
@@ -90,10 +92,10 @@ When playing the game unpatched, online should work as normal.
 
 Choose one under **Anti-aliasing** in Display. With **Upscaling** off they only smooth edges. Quality, Balanced and Performance also draw the scene smaller, for a higher frame rate. The interface always stays at full resolution.
 
-- **FSR** comes with the patch and works on any graphics card.
+- **FSR** comes with the patch and works on any graphics card the patch runs on.
 - **DLSS** needs an Nvidia RTX card and a file of Nvidia's that isn't in the zip. Choose **Download and install** in Display, and the launcher gets it from Nvidia's GitHub page (59 MB).
 
-Both need a graphics driver with Vulkan 1.2 or later. The game's motion blur is never drawn while DLSS or FSR is on. They have only been tested on Linux with an Nvidia card so far. Reports from Windows, AMD and Intel are welcome!
+The game's motion blur is never drawn while DLSS or FSR is on. They have only been tested on Linux with an Nvidia card so far. Reports from Windows, AMD and Intel are welcome!
 
 ## HDR
 
