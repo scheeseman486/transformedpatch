@@ -147,14 +147,13 @@ void write(uint8_t* blocks, int pitch, const Cell& c, const std::vector<Px>& px)
         }
 }
 
-// Xbox order for the first four. The last three are put together from the others.
-enum Role { kA, kB, kX, kY, kL, kR, kZL, kZR, kPlus, kMinus, kLAll, kLUp, kLDown, kLLeft, kLRight, kRAll, kLPlain, kRPlain, kLPress, kRoles };
 struct Picture { int w = 0, h = 0, x0, y0, x1, y1; std::vector<Px> px; };
-Picture g_wiiU[kRoles];
+Picture g_wiiU[kRoles]; // the last three are put together from the others
 int g_learned;
+Picture g_steam[2][kRoles];
+Set g_otherwise[2] = {Set::Game, Set::Game};
 
-void keep(int role, int w, int h, std::vector<Px> px) {
-    Picture& p = g_wiiU[role];
+void place(Picture& p, int w, int h, std::vector<Px> px) {
     p.w = w, p.h = h, p.x0 = w, p.y0 = h, p.x1 = p.y1 = 0;
     for (int i = 0; i < w * h; i++) {
         if (px[i].a <= 128) continue;
@@ -165,6 +164,9 @@ void keep(int role, int w, int h, std::vector<Px> px) {
         if (y >= p.y1) p.y1 = y + 1;
     }
     p.px = static_cast<std::vector<Px>&&>(px);
+}
+void keep(int role, int w, int h, std::vector<Px> px) {
+    place(g_wiiU[role], w, h, static_cast<std::vector<Px>&&>(px));
     g_learned++;
 }
 
@@ -182,15 +184,14 @@ void keepStick(int role, const Picture& from, bool press) {
     keep(role, from.w, from.h, static_cast<std::vector<Px>&&>(px));
 }
 
-// A Wii U icon fitted over the Xbox one, with the shadow that has. Empty if the icon isn't known yet.
-std::vector<Px> drawWiiU(const Icon& i, int role) {
-    const Picture& p = g_wiiU[role];
-    if (!p.w) return {};
+// A picture fitted over the Xbox icon, with the shadow that has. Empty without a picture.
+std::vector<Px> fit(const Icon& i, int role, const Picture& p, bool steam) {
+    if (!p.w || p.x1 <= p.x0) return {};
     const int w = i.w, h = i.h, n = 4;
     const float bw = i.box[2] - i.box[0], bh = i.box[3] - i.box[1], pw = p.x1 - p.x0, ph = p.y1 - p.y0;
     float k = bw / pw;
-    if (role >= kLAll) k = fminf(k, bh / ph);
-    if (role == kPlus || role == kMinus) k *= .9f; // round, in place of a wider pill: as big as the letters
+    if (role >= kLAll || steam) k = fminf(k, bh / ph);
+    if (!steam && (role == kPlus || role == kMinus)) k *= .9f; // round, in place of a wider pill: as big as the letters
     if (i.overlay) k *= 1.04f; // hides the green edge
     const float cx = (i.box[0] + i.box[2]) / 2.f, cy = (i.box[1] + i.box[3]) / 2.f, px = (p.x0 + p.x1) / 2.f, py = (p.y0 + p.y1) / 2.f;
     std::vector<Px> out(w * h);
@@ -292,6 +293,49 @@ void learn(const uint8_t* blocks, int pitch, int w, int h) {
     }
 }
 
+// Steam draws the arrows by a stick in the stick's own black, which hardly shows on the game's dark panels: makes them white, as
+// the game has them. They stand apart from the stick, which is the largest piece.
+static void whitenArrows(std::vector<Px>& px, int w, int h) {
+    std::vector<int> piece(w * h), todo;
+    int pieces = 0, stick = 0, most = 0;
+    for (int from = 0; from < w * h; from++) {
+        if (piece[from] || px[from].a < 60) continue;
+        int size = 0;
+        piece[from] = ++pieces;
+        todo.assign(1, from);
+        while (!todo.empty()) {
+            const int at = todo.back(), x = at % w, y = at / w;
+            todo.pop_back();
+            size++;
+            const int next[4] = {x ? at - 1 : -1, x < w - 1 ? at + 1 : -1, y ? at - w : -1, y < h - 1 ? at + w : -1};
+            for (int n : next)
+                if (n >= 0 && !piece[n] && px[n].a >= 60) piece[n] = pieces, todo.push_back(n);
+        }
+        if (size > most) most = size, stick = pieces;
+    }
+    for (int i = 0; i < w * h; i++)
+        if (piece[i] != stick && px[i].a > 0) {
+            bool byStick = false; // its soft edge isn't in any piece
+            for (int y = -1; y <= 1 && !piece[i]; y++)
+                for (int x = -1; x <= 1; x++) {
+                    const int a = i % w + x, b = i / w + y;
+                    byStick |= a >= 0 && b >= 0 && a < w && b < h && piece[b * w + a] == stick;
+                }
+            if (!byStick) px[i].b = px[i].g = px[i].r = 255;
+        }
+}
+
+void give(Set set, Role role, int w, int h, const uint8_t* bgra) {
+    Picture& p = g_steam[int(set) - int(Set::SteamRace)][role];
+    p = {};
+    if (!bgra) return;
+    std::vector<Px> px(w * h);
+    for (Px& c : px) c = {float(bgra[0]), float(bgra[1]), float(bgra[2]), float(bgra[3])}, bgra += 4;
+    if ((role >= kLUp && role <= kLRight) || role == kLPress) whitenArrows(px, w, h);
+    place(p, w, h, static_cast<std::vector<Px>&&>(px));
+}
+void otherwise(Set set, Set instead) { g_otherwise[int(set) - int(Set::SteamRace)] = instead; }
+
 bool repaint(int sheet, Set set, uint8_t* blocks, int pitch) {
     const Data& d = data();
     const Sheet& s = d.sheet[sheet];
@@ -302,9 +346,19 @@ bool repaint(int sheet, Set set, uint8_t* blocks, int pitch) {
         const Icon* i = d.icon + c.icon;
         if (set == Set::PlayStation5 && i->ps5Next) i++;
         std::vector<Px> art;
-        if (set >= Set::Nintendo) {
+        Set from = set;
+        if (set >= Set::SteamRace) {
+            const int n = int(set) - int(Set::SteamRace);
+            art = fit(*i, i->role, g_steam[n][i->role], true);
+            from = art.empty() ? g_otherwise[n] : set;
+            if (from == Set::Game) continue;
+            if (from == Set::PlayStation5 && i->ps5Next) i++;
+        }
+        if (from >= Set::SteamRace) {
+        } else if (from >= Set::Nintendo) {
             // By position its letters are the other way round from the Xbox's, in both pairs.
-            art = drawWiiU(*i, set == Set::Nintendo && i->role <= kY ? i->role ^ 1 : i->role);
+            const int role = from == Set::Nintendo && i->role <= kY ? i->role ^ 1 : i->role;
+            art = fit(*i, role, g_wiiU[role], false);
             if (art.empty()) { all = false; continue; }
         } else {
             const uint8_t* q = d.pixels + i->pixels;

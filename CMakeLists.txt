@@ -55,7 +55,9 @@ add_library(tl_core STATIC
   src/core/gamepad_db.cpp
   src/core/binder.cpp
   src/core/pad_identity.cpp
-  src/core/players.cpp)
+  src/core/players.cpp
+  src/core/steam_layout.cpp
+  src/core/tilt.cpp)
 target_include_directories(tl_core PUBLIC src)
 target_link_libraries(tl_core PRIVATE tinyxml2)
 target_compile_options(tl_core PRIVATE -Wall -Wextra -Wshadow -Wconversion)
@@ -76,8 +78,8 @@ set(fx "${CMAKE_SOURCE_DIR}/src/fix")
 add_library(fix_loader SHARED src/fix/loader.cpp src/fix/loader.def)
 set_target_properties(fix_loader PROPERTIES OUTPUT_NAME d3d9)
 # The launcher's own pad recognition goes into the fix too, so both see a pad the same way.
-add_library(fix SHARED src/fix/fix.cpp src/fix/frame.cpp src/fix/motion.cpp src/fix/motion_shaders.cpp src/fix/particles.cpp src/fix/water.cpp src/fix/temporal.cpp src/fix/scaled.cpp src/fix/contact.cpp src/fix/overlay.cpp src/fix/upscale.cpp src/fix/hdr.cpp src/fix/display_page.cpp src/fix/online_play.cpp src/fix/content_id.cpp src/fix/table_changes.cpp src/fix/data_folder.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
-  src/core/pad_identity.cpp src/core/patch_settings.cpp src/platform/steam_pads.cpp src/support/nothrow.cpp
+add_library(fix SHARED src/fix/fix.cpp src/fix/frame.cpp src/fix/motion.cpp src/fix/motion_shaders.cpp src/fix/particles.cpp src/fix/water.cpp src/fix/temporal.cpp src/fix/scaled.cpp src/fix/contact.cpp src/fix/overlay.cpp src/fix/upscale.cpp src/fix/hdr.cpp src/fix/display_page.cpp src/fix/online_play.cpp src/fix/content_id.cpp src/fix/table_changes.cpp src/fix/data_folder.cpp src/fix/pads.cpp src/fix/controls.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
+  src/core/pad_identity.cpp src/core/patch_settings.cpp src/platform/steam_pads.cpp src/core/steam_layout.cpp src/core/tilt.cpp src/platform/steam_input.cpp src/platform/picture_file.cpp src/support/nothrow.cpp
   "${CMAKE_BINARY_DIR}/generated/shaders.h")
 set_target_properties(fix PROPERTIES OUTPUT_NAME TransformedFix SUFFIX ".asi")
 # FSR and DLSS (docs/TEMPORAL.md). TL_UPSCALER_SDKS is a folder with include/vulkan, fsr/ (AMD's Kits/FidelityFX) and dlss/
@@ -152,8 +154,11 @@ add_library(tl_win STATIC
   src/platform/process.cpp
   src/platform/controllers.cpp
   src/platform/steam_pads.cpp
+  src/platform/steam_input.cpp
+  src/platform/picture_file.cpp
   src/app/profile.cpp
   src/app/fix_install.cpp
+  src/app/steam_controls.cpp
   src/fix/content_id.cpp
   src/fix/table_changes.cpp
   src/platform/download.cpp
@@ -300,6 +305,8 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
     tests/test_ini.cpp
     tests/test_options.cpp
     tests/test_patch_settings.cpp
+    tests/test_steam_layout.cpp
+    tests/test_tilt.cpp
     tests/test_ui_logic.cpp
     tests/test_racers.cpp
     tests/test_fix_install.cpp

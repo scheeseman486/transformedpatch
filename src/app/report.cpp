@@ -166,9 +166,10 @@ std::string diagnosticsReport(const Profile& profile) {
         if (!readCustom(profile.ini, v.model).empty())
             t.line("  Custom bindings for %s", v.model.c_str());
     }
-    if (views.empty())
-        t.line(profile.prefs.keyboardFallback ? "No controllers: the keyboard is Player 1."
-                                              : "No controllers, and Keyboard fallback is off: no players.");
+    if (profile.prefs.keyboardFallback)
+        t.line(views.empty() ? "No controllers: the keyboard is Player 1." : "The keyboard is Player 1's too.");
+    else if (views.empty())
+        t.line("No controllers, and the keyboard is off: no players.");
 
     t.blank();
     t.line("controllers.xml for the next launch:");

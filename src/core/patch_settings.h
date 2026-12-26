@@ -25,12 +25,18 @@ struct PatchSettings {
     bool dpiAware = true;
     bool hdr = false;  // its brightness levels are set in the game
     bool buttonIcons = true;  // the game's prompts follow Player 1's pad; off: always Xbox
+    bool steamInput = true;     // controllers through Steam Input's actions, where they're on a layout of ours
+    int gyro = 0;               // the motion sensors, through steamInput: 0 unused, 1 a flick is a stunt, 2 tilting steers too
     int upscaler = 0;    // anti-aliasing in place of the game's FXAA: 0 none, 1 FSR, 2 DLSS (3: a copy, for tests)
     int dlssPreset = 11;  // DLSS's model, as its library counts them: see dlssPresetFromName. 11 is K
     int upscaling = 0;    // how much smaller than the screen FSR and DLSS get the scene: see upscalingFromName
 
     friend bool operator==(const PatchSettings&, const PatchSettings&) = default;
 };
+
+// [Input] Gyro: Off (0), Stunts (1) or Steering (2). Any case. -1 for anything else.
+int gyroFromName(std::string_view name);
+std::string_view gyroName(int gyro);  // "Off" for anything else
 
 // [Graphics] DlssPreset: one of DLSS's models by its letter, J, K, L or M (10 to 13, as its library counts
 // them), or Auto (0) for Nvidia's own choice. Any case. -1 for anything else.

@@ -163,6 +163,8 @@ ControllerConfig makeControllerConfig(const std::vector<PlayerBinding>& players,
         c.menuDevice[i] = players[i].device;
         c.pads[i] = players[i].pad;
     }
+    if (n && keyboard)
+        c.keyboard = *keyboard;
     return c;
 }
 

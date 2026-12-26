@@ -33,7 +33,7 @@ std::vector<PadView> sdlOnly(const std::vector<SdlPad>& sdl, unsigned launching)
 } // namespace
 
 std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector<SdlPad>& sdl, unsigned launching,
-                                   const Ini& ini, const std::string& db) {
+                                   const Ini& ini, const std::string& db, unsigned actions) {
     if (!scan || !scan->directInputOk)
         return sdlOnly(sdl, launching);
 
@@ -64,13 +64,15 @@ std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector
             pv.name = steam->name;
             pv.sub = "Steam Input";
             pv.model = hexModel(steam->vid, steam->pid);
+            pv.steamSlot = steam->slot;
+            pv.actions = steam->slot >= 0 && steam->slot < 4 && (actions >> steam->slot & 1);
         } else {
             pv.name = s && !s->name.empty() ? s->name : dev.name;
             pv.sub = dev.xinputPath ? "XInput" : "DirectInput";
             pv.model = modelKey(dev);
         }
         const std::optional<GamepadMapping> mapping = findMapping(db, dev.vid, dev.pid);
-        pv.bind = bindPad(dev, mapping ? &*mapping : nullptr, readCustom(ini, pv.model));
+        pv.bind = bindPad(dev, mapping ? &*mapping : nullptr, pv.actions ? CustomBindings{} : readCustom(ini, pv.model));
         PadWarnings w = warningsFor(dev, pv.bind, scan->wmiOk);
         pv.limited = !w.warning.empty();
         pv.warning = std::move(w.warning);
@@ -79,6 +81,13 @@ std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector
         out.push_back(std::move(pv));
     }
     return out;
+}
+
+bool hasCustomBindings(const std::vector<PadView>& views, const Ini& ini) {
+    for (const PadView& pv : views)
+        if (pv.steamSlot >= 0 && !readCustom(ini, pv.model).empty())
+            return true;
+    return false;
 }
 
 std::string controllersXmlFor(const std::vector<PadView>& views, const Profile& profile) {

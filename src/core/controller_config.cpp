@@ -43,7 +43,8 @@ int channelIndex(const char* name) {
 }
 
 template <std::size_t N>
-void readSection(const XMLElement* sec, std::array<std::optional<Binding>, N>& out, bool hasInvert) {
+void readSection(const XMLElement* sec, std::array<std::optional<Binding>, N>& out, std::array<std::optional<Binding>, N>* second,
+                 bool hasInvert) {
     if (!sec)
         return;
     for (const XMLElement* ch = sec->FirstChildElement(); ch; ch = ch->NextSiblingElement()) {
@@ -56,7 +57,8 @@ void readSection(const XMLElement* sec, std::array<std::optional<Binding>, N>& o
         b.digitalInput = xml::childInt(ch, "digital_input").value_or(0) != 0;
         if (hasInvert)
             b.invert = xml::childInt(ch, "invert_input").value_or(0) != 0;
-        out[static_cast<std::size_t>(k)] = b;
+        const auto uk = static_cast<std::size_t>(k);
+        (second && out[uk] ? *second : out)[uk] = b;
     }
 }
 
@@ -92,8 +94,8 @@ std::optional<ControllerConfig> parseControllers(std::string_view text) {
         const XMLElement* vgp = root->FirstChildElement(indexed("vgp", i).c_str());
         if (!vgp)
             continue;
-        readSection(vgp->FirstChildElement("digital"), c.pads[ui].digital, false);
-        readSection(vgp->FirstChildElement("analogue"), c.pads[ui].analogue, true);
+        readSection(vgp->FirstChildElement("digital"), c.pads[ui].digital, i == 0 ? &c.keyboard.digital : nullptr, false);
+        readSection(vgp->FirstChildElement("analogue"), c.pads[ui].analogue, i == 0 ? &c.keyboard.analogue : nullptr, true);
     }
     c.oriSensor = guidAt(root, "OriSensor");
     c.inclinometer = guidAt(root, "Inclinometer");
@@ -114,8 +116,14 @@ std::string controllersText(const ControllerConfig& c) {
     for (int i = 0; i < 4; ++i) {
         const VirtualPad& pad = c.pads[static_cast<std::size_t>(i)];
         XMLElement* vgp = root->InsertNewChildElement(indexed("vgp", i).c_str());
-        writeSection(vgp->InsertNewChildElement("digital"), pad.digital, false);
-        writeSection(vgp->InsertNewChildElement("analogue"), pad.analogue, true);
+        XMLElement* digital = vgp->InsertNewChildElement("digital");
+        writeSection(digital, pad.digital, false);
+        XMLElement* analogue = vgp->InsertNewChildElement("analogue");
+        writeSection(analogue, pad.analogue, true);
+        if (i == 0) {
+            writeSection(digital, c.keyboard.digital, false);
+            writeSection(analogue, c.keyboard.analogue, true);
+        }
     }
     return xml::print(doc);
 }

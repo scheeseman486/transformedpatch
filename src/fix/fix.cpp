@@ -25,6 +25,7 @@
 #include "online_play.h"
 #include "overlay.h"
 #include "pad_icons.h"
+#include "controls.h"
 #include "pads.h"
 #include "scaled.h"
 #include "shaders.h"
@@ -79,29 +80,32 @@ float iniFloat(const wchar_t* s, const wchar_t* k, float d) {
 }
 int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-// [Graphics] DlssPreset, read as the launcher reads it (core/patch_settings). K unless set: L is sharper on a road that
-// rushes towards the camera, but costs about as much as supersampling.
-int dlssPreset() {
+// A setting that is a word. They are read as the launcher reads them (core/patch_settings).
+std::string iniWord(const wchar_t* section, const wchar_t* key) {
     wchar_t b[16];
-    GetPrivateProfileStringW(L"Graphics", L"DlssPreset", L"", b, 16, g_ini);
-    char s[16];
-    for (int i = 0; i < 16; ++i) s[i] = b[i] < 128 ? char(b[i]) : '?';
-    const int preset = s[0] ? tl::dlssPresetFromName(s) : tl::PatchSettings{}.dlssPreset;
+    GetPrivateProfileStringW(section, key, L"", b, 16, g_ini);
+    std::string s;
+    for (const wchar_t* c = b; *c; ++c) s += *c < 128 ? char(*c) : '?';
+    return s;
+}
+
+// [Graphics] DlssPreset. K unless set: L is sharper on a road that rushes towards the camera, but costs about as much as
+// supersampling.
+int dlssPreset() {
+    const std::string s = iniWord(L"Graphics", L"DlssPreset");
+    const int preset = s.empty() ? tl::PatchSettings{}.dlssPreset : tl::dlssPresetFromName(s);
     if (preset >= 0) return preset;
-    logf("DlssPreset=%s isn't J, K, L, M or Auto: using K", s);
+    logf("DlssPreset=%s isn't J, K, L, M or Auto: using K", s.c_str());
     return tl::PatchSettings{}.dlssPreset;
 }
 
-// [Graphics] Upscaling likewise, as the share of the screen's width and height that the scene is drawn at.
+// [Graphics] Upscaling, as the share of the screen's width and height that the scene is drawn at.
 float upscalingShare(int upscaler) {
-    wchar_t b[16];
-    GetPrivateProfileStringW(L"Graphics", L"Upscaling", L"Off", b, 16, g_ini);
-    char s[16];
-    for (int i = 0; i < 16; ++i) s[i] = b[i] < 128 ? char(b[i]) : '?';
+    const std::string s = iniWord(L"Graphics", L"Upscaling");
     tl::PatchSettings p;
     p.upscaler = upscaler;
-    p.upscaling = tl::upscalingFromName(s);
-    if (p.upscaling < 0) logf("Upscaling=%s isn't Off, Quality, Balanced or Performance: off", s);
+    p.upscaling = s.empty() ? 0 : tl::upscalingFromName(s);
+    if (p.upscaling < 0) logf("Upscaling=%s isn't Off, Quality, Balanced or Performance: off", s.c_str());
     return tl::upscalingShare(p);
 }
 
@@ -1496,6 +1500,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     overlay::want(upscale::generates());
     if (!g_unpatched) {
         pads::update(logf);
+        controls::update();
         if (cfg.padIcons) pad_icons::update();
         checkOnline();
     }
@@ -1846,6 +1851,11 @@ void patchCode() {
         const BYTE was[] = {0xba, 0x3f, 0, 0, 0x40, 0x39, 0x50, 0x08, 0x74, 0x03};
         const BYTE now[] = {0xba, 0x3f, 0, 0, 0x40, 0x39, 0x50, 0x08, 0xeb, 0x03};
         if (poke(0x53bc3c, now, was, 10, "track decals")) logf("track decals: ok");
+    }
+    if (iniInt(L"Input", L"SteamInput", 1)) {
+        const int gyro = std::max(tl::gyroFromName(iniWord(L"Input", L"Gyro")), 0);
+        const bool ok = controls::install({poke, hookCall}, controls::Gyro(gyro), (std::wstring(g_dir) + L"TransformedPatch\\SteamInput").c_str(), logf, cfg.trace);
+        logf("controls: gyro %s, %s", std::string(tl::gyroName(gyro)).c_str(), ok ? "ok" : "INCOMPLETE");
     }
     if (!iniInt(L"Debug", L"OwnMenus", 0)) logf("display options: %s", display_page::install({hdrOffered, displayNow, displayApply, displayKeep}, poke) ? "ok" : "unexpected code, left out");
     if (!iniInt(L"Debug", L"OwnBrightness", 0)) patchBrightness();

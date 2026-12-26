@@ -21,13 +21,14 @@ enum class Btn {
     Dpad, DpadH, DpadV, DpadL, DpadR, DpadU, DpadD,
 };
 
-// The PlayStation pictures, each scaled to the size it's drawn at so it stays sharp.
+// The PlayStation pictures and Steam's, each scaled to the size it's drawn at so it stays sharp.
 class GlyphImages {
 public:
     void init(SDL_Renderer* r) { renderer_ = r; }
     void shutdown();
     void beginFrame(float scale);  // forgets the old sizes when the scale changes
     SDL_Texture* get(const char* name, int pxW, int pxH);
+    SDL_Texture* fromFile(const std::string& path, int px);  // a square picture from a disk, such as Steam's
 
 private:
     SDL_Renderer* renderer_ = nullptr;
@@ -40,6 +41,8 @@ private:
 float glyphWidth(const Painter& p, Btn b, PadFamily f, float height = 40);
 // Draws it with its top-left at (x, y); returns its width.
 float drawGlyph(const Painter& p, Btn b, PadFamily f, float x, float y, float height = 40);
+// One of Steam's own pictures, by its path. Returns its width.
+float drawSteamGlyph(const Painter& p, const std::string& path, float x, float y, float height = 40);
 // A keyboard key: a pill like the shoulder buttons', labelled with the key's name.
 float drawKey(const Painter& p, const std::string& label, float x, float y, float height = 40);
 

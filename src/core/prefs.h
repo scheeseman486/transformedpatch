@@ -11,7 +11,7 @@ struct LauncherPrefs {
     int windowWidth = 0;        // 0: the default 1280 x 720
     int windowHeight = 0;
     bool launchingPadIsPlayer1 = true;
-    bool keyboardFallback = true;  // the keyboard drives Player 1 when no controller is connected
+    bool keyboardFallback = true;  // the keyboard drives Player 1, also besides a controller
 
     friend bool operator==(const LauncherPrefs&, const LauncherPrefs&) = default;
 };

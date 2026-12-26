@@ -52,8 +52,8 @@ int defaultKey(bool digital, int channel);
 // channel. Every entry is digital, analogue actions included.
 VirtualPad keyboardPad(const CustomKeys& custom = {});
 
-// The file for these players, in order. With no players and a `keyboard`, the keyboard
-// is Player 1 with those controls; otherwise no players means an empty file.
+// The file for these players, in order. A `keyboard` is Player 1's too, next to a pad if there is one. With neither the
+// file has no players.
 struct PlayerBinding {
     Guid device;
     VirtualPad pad;

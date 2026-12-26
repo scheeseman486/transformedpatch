@@ -15,10 +15,12 @@ namespace {
 
 // Addresses in the game's build of 15 Jan 2014.
 constexpr DWORD kMenuPads = 0xbc5ea4;     // the players' four menu pads
+constexpr DWORD kRacePads = 0xbc5e64;     // pointer to {begin, end} of the pads they drive with, from controllers.xml
 constexpr DWORD kDevices = 0xbc5e6c;      // pointer to {begin, end} of the device objects
 constexpr DWORD kDirectInput = 0xbc5e90;  // its IDirectInput8A
 constexpr DWORD kStarted = 0xbd0f38, kLead = 0xbd0f3c; // whether someone pressed start, and who
 constexpr DWORD kMenuPadClass = 0x9ef118, kRawPadClass = 0x9efa60, kXInputPadClass = 0x9efcb8;
+constexpr int kXInputNumber = 0x598;      // in an XInput pad
 constexpr int kKeyboard = 2;  // the game's name for that kind of device; 3 is a gamepad
 
 template <class T> T at(const void* p, int off = 0) { return *reinterpret_cast<const T*>(static_cast<const BYTE*>(p) + off); }
@@ -112,7 +114,7 @@ Player look(int i) {
     if (!e || e >= end) return {};
     const BYTE* device = at<BYTE*>(e, 4);
     for (int k = 0; k < g_count; k++)
-        if (g_known[k].object == device) return {Input::Pad, g_known[k].family};
+        if (g_known[k].object == device) return {Input::Pad, g_known[k].family, g_known[k].xinput ? at<int>(device, kXInputNumber) : -1};
     return {};
 }
 
@@ -134,13 +136,25 @@ void update(void (*log)(const char*, ...)) {
     }
     for (int i = 0; i < 4; i++) {
         const Player p = look(i);
-        if (p.input == g_players[i].input && p.family == g_players[i].family) continue;
+        const bool same = p.input == g_players[i].input && p.family == g_players[i].family;
         g_players[i] = p;
+        if (same) continue;
         log("player %d: %s", i + 1, p.input == Input::Pad ? tl::padFamilyName(p.family) : p.input == Input::Keyboard ? "keyboard" : "none");
     }
 }
 
 Player lead() { return player(global<BYTE>(kStarted) ? global<int>(kLead) : 0); }
+
+int raceSlot(int player) {
+    const DWORD list = global<DWORD>(kRacePads);
+    if (!list || player < 0) return -1;
+    BYTE** const first = at<BYTE**>(reinterpret_cast<void*>(list));
+    if (!first || player >= at<BYTE**>(reinterpret_cast<void*>(list), 4) - first || !first[player]) return -1;
+    const BYTE *e = at<BYTE*>(first[player], 0x5a8), *end = at<BYTE*>(first[player], 0x5ac);
+    for (; e && e < end; e += 0x14)
+        if (const BYTE* device = at<BYTE*>(e, 4); device && at<DWORD>(device) == kXInputPadClass) return at<int>(device, kXInputNumber);
+    return -1;
+}
 
 Player player(int i) { return i >= 0 && i < 4 ? g_players[i] : Player{}; }
 
