@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(TransformedPatch VERSION 0.7.0 LANGUAGES C CXX)
+project(TransformedPatch VERSION 0.7.1 LANGUAGES C CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "This is a Windows program. Configure with a preset: cmake --preset release")
@@ -140,7 +140,11 @@ endforeach()
 include(cmake/embed_assets.cmake)
 tl_embed_assets("${CMAKE_BINARY_DIR}/generated/assets.cpp")
 
+# As shown to the player and in the zip's name: "0.7", or "0.7.1" for a hotfix.
 set(TL_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
+if(PROJECT_VERSION_PATCH GREATER 0)
+  string(APPEND TL_VERSION ".${PROJECT_VERSION_PATCH}")
+endif()
 
 # Win32 layer and the launcher's own logic (profile, launch).
 add_library(tl_win STATIC
