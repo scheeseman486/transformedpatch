@@ -15,7 +15,7 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 - **Full LOD at all distances**
 - **Application native supersampling** FXAA remains but if you have the GPU horsepower, this cleans up aliasing substantially.
 - **DLSS and FSR** antialiasing and upscaling, with motion vectors taken from the game itself. DLSS needs an Nvidia RTX card; FSR works on any graphics card.
-- **Real HDR output** using the game's own internal 10-bit output. In-game HDR menu for separate brightness for the scene and the interface. Off by default.
+- **Real HDR output** using the game's own internal 16-bit HDR rendering. In-game HDR menu for separate brightness for the scene and the interface. Off by default.
 - **WiiU Mii and Xbox 360 Avatar racers added to the roster** requires a copy of the Xbox 360 version. Doesn't overwrite existing racers.
 - **Hatsune Miku as an extra racer**, with integrated downloader and installer in the launcher utilizing the mods on GameBanana.
 - **A few other smaller fixes here and there** like explicit support for anisotropic filtering and full detail split-screen.
