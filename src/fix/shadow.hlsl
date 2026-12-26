@@ -19,6 +19,9 @@ float4 farU : register(c20);
 float4 farV : register(c21);
 float4 farZ : register(c22);
 float4 centre : register(c23);
+// Where this map is drawn: within one ball and not within the one before, see domeDrawn in fix.cpp. xyz: middle, w: radius, squared.
+float4 within : register(c218);
+float4 before : register(c219);
 #endif
 float4 map : register(c220); // cascade size, 1 / size
 // For frame generation, see contact.hlsl. The shadow map's colour then holds the number of whatever moves by itself.
@@ -106,33 +109,38 @@ float3 along(float3 at, float3 ray, float3 dray, float2 uv, float2 duv) {
     return abs(next.z) < abs(prev.z) ? next : prev;
 }
 
-float4 main(float3 screen : TEXCOORD0, float3 ray : TEXCOORD1) : COLOR {
-    float2 uv = screen.xy / screen.z * toUv.xy + toUv.zw;
-    float z = viewZ(uv);
-    float3 n = normalize(ray);
-    float4 pos = float4(n * z / -n.z, 1);
-    float b = pow(abs(n.z), bias.z) * bias.x + bias.y;
-    float3 r = ray / -ray.z;
-    float3 dx = along(pos.xyz, r, ddx(r), uv, ddx(uv)), dy = along(pos.xyz, r, ddy(r), uv, ddy(uv));
+float4 light(float4 pos, float bend, float3 dx, float3 dy) {
+    const float b = pow(bend, bias.z) * bias.x + bias.y;
     float3 s = lit(float2(dot(nearU, pos), dot(nearV, pos)), dot(nearZ, pos) - b, slope(dx, dy, nearU, nearV, nearZ));
-#if KIND == 1
-    float fade = saturate((depthK.z - distance(pos.xyz, centre.xyz)) / depthK.w);
-#elif KIND == 2
-    // The map covers a sphere. The game fades over its thin outer shell, which reads as a line across the road. Distance
-    // shrinks on screen, so an even fade needs even ratios: from a quarter of the way to where the view leaves the sphere.
-    float3 d = pos.xyz / length(pos.xyz);
-    float along = dot(d, centre.xyz);
-    float end = along + sqrt(max(0, along * along - dot(centre.xyz, centre.xyz) + depthK.z * depthK.z));
-    float fade = smoothstep(0, 1, saturate(log2(max(end, 0.001) / length(pos.xyz)) / 2));
-#endif
 #if KIND == 1 // blends into the next cascade
+    const float fade = saturate((depthK.z - distance(pos.xyz, centre.xyz)) / depthK.w);
     const float3 other = lit(float2(dot(farU, pos), dot(farV, pos)), dot(farZ, pos) - b, slope(dx, dy, farU, farV, farZ));
     s = float3(lerp(other.xy, s.xy, fade), s.z ? s.z : other.z);
-    return result(s, s.x);
 #elif KIND == 2 // the last cascade fades out
+    // The map covers a sphere. The game fades over its thin outer shell, which reads as a line across the road. Distance
+    // shrinks on screen, so an even fade needs even ratios: from a quarter of the way to where the view leaves the sphere.
+    const float3 d = pos.xyz / length(pos.xyz);
+    const float along = dot(d, centre.xyz);
+    const float end = along + sqrt(max(0, along * along - dot(centre.xyz, centre.xyz) + depthK.z * depthK.z));
+    const float fade = smoothstep(0, 1, saturate(log2(max(end, 0.001) / length(pos.xyz)) / 2));
     return result(float3(lerp(1, s.xy, fade), s.z), s.x);
-#else
-    return result(s, s.x);
 #endif
+    return result(s, s.x);
+}
+
+// Every map is drawn over the whole screen and the stencil keeps its own part. With old DXVK (2.5.1 in Proton 9, still
+// 2.6.2) the card looks at the stencil only after the shader, from 2.7.1 on before. So the filter, nearly all of the cost,
+// only runs where the pixel can be kept.
+float4 main(float3 screen : TEXCOORD0, float3 ray : TEXCOORD1) : COLOR {
+    const float2 uv = screen.xy / screen.z * toUv.xy + toUv.zw, duvx = ddx(uv), duvy = ddy(uv);
+    const float3 r = ray / -ray.z, rx = ddx(r), ry = ddy(r);
+    const float z = viewZ(uv);
+    const float3 n = normalize(ray);
+    const float4 pos = float4(n * z / -n.z, 1);
+    const float3 a = pos.xyz - within.xyz, b = pos.xyz - before.xyz;
+    float4 c = 1;
+    [branch] if (dot(a, a) < within.w && !(b.z < 0 && dot(b, b) < before.w))
+        c = light(pos, abs(n.z), along(pos.xyz, r, rx, uv, duvx), along(pos.xyz, r, ry, uv, duvy));
+    return c;
 }
 #endif

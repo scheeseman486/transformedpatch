@@ -36,7 +36,7 @@ struct Row {
     bool (*change)(const DWORD*, std::vector<uint32_t>&); // makes ours from the game's
 };
 Row g_rows[48] = {
-    {0xf0dc11bd, Kind::Interface}, {0x169508a1, Kind::Interface},
+    {0xf0dc11bd, Kind::Interface}, {0x169508a1, Kind::Interface}, {0x1b21e10b, Kind::ShadowArea},
     {0x01e24cdd, Kind::OcclusionDepth}, {0x3288e0a6, Kind::Occlusion}, {0xa5d005a6, Kind::Combine},
     {0x8c22fe5a, Kind::ShadowMask}, {0x7bcabc8e, Kind::ShadowMask}, {0x5182797b, Kind::ShadowMask}, {0xc47245cc, Kind::ShadowMask}, {0xc4cad91c, Kind::ShadowMask},
     {0x71dbd975, Kind::Quarter},

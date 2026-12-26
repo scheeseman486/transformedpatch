@@ -39,6 +39,7 @@ extern Raw raw;
 enum class Kind : BYTE {
     Other,          // not in the table, or only replaced
     Interface,      // vertex: every picture and text
+    ShadowArea,     // vertex: what the next ShadowMask covers, into the stencil
     OcclusionDepth, // pixel, as are the rest
     Occlusion,
     ShadowMask,

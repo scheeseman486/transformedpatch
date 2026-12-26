@@ -1089,12 +1089,73 @@ void replaceShaders() {
     motion::filterShadows(filter);
 }
 
+// Where a shadow map is drawn, for shadow.hlsl. The game marks it in the stencil right before: one half ball, open to the
+// camera and wider than the screen, with 1, then the one of the map before with 0. All that is in front of the first
+// and behind the second is this map's.
+struct Dome {
+    float at[3] = {}, radius = 0; // no radius: not such a ball
+};
+Dome g_dome, g_domeBefore;
+bool g_domeNew; // since the last map was drawn
+constexpr float kAnywhere[2][4] = {{0, 0, 0, 1e30f}, {0, 0, 0, -1}};
+
+Dome readDome(IDirect3DDevice9* dev) {
+    float c[4][4]; // from its own space to the screen: the ball's three axes and its middle, in columns
+    if (FAILED(dev->GetVertexShaderConstantF(0, c[0], 4))) return {};
+    const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    const float r = sqrtf(dot(c[3], c[3]));
+    if (!(r > 0) || c[3][2] > -0.999f * r) return {}; // it has to point straight ahead
+    Dome d;
+    float corner = 0; // of the screen, as a slope from its middle
+    for (int i = 0; i < 2; i++) {
+        const float shift = dot(c[i], c[3]) / (r * r); // the jitter of the antialiasing
+        float v[3];
+        for (int k = 0; k < 3; k++) v[k] = c[i][k] - shift * c[3][k];
+        const float zoom = sqrtf(dot(v, v)) / r, edge = (1 + fabsf(shift)) / zoom;
+        if (!(zoom > 0)) return {};
+        d.at[i] = (c[i][3] - shift * c[3][3]) / zoom;
+        corner += edge * edge;
+    }
+    d.at[2] = -c[3][3];
+    // From within the ball, and with its rim off the screen all around, it is the same as the ball. The rim has corners too.
+    if (dot(d.at, d.at) > 0.9f * r * r || (d.at[2] < 0 && sqrtf(corner) * -d.at[2] + sqrtf(d.at[0] * d.at[0] + d.at[1] * d.at[1]) > 0.97f * r)) return {};
+    d.radius = r;
+    return d;
+}
+
+void domeDrawn(IDirect3DDevice9* dev) {
+    DWORD ref = 0;
+    dev->GetRenderState(D3DRS_STENCILREF, &ref);
+    const Dome d = readDome(dev), was = g_dome;
+    g_domeNew = true;
+    if (ref) {
+        g_domeBefore = was;
+        g_dome = d;
+        dev->SetPixelShaderConstantF(219, kAnywhere[1], 1);
+    } else {
+        const Dome& b = g_domeBefore; // has to be the one the last map was drawn in, or more of the stencil is still set
+        const float off = b.radius * 0.001f;
+        const bool same = d.radius && fabsf(d.radius - b.radius) < off && fabsf(d.at[0] - b.at[0]) < off && fabsf(d.at[1] - b.at[1]) < off && fabsf(d.at[2] - b.at[2]) < off;
+        if (!same) g_dome = {};
+        const float in = d.radius * 0.965f, c[4] = {d.at[0], d.at[1], d.at[2], in * in}; // its flat faces come in to 0.976
+        dev->SetPixelShaderConstantF(219, same ? c : kAnywhere[1], 1);
+    }
+    const float out = g_dome.radius * 1.01f, c[4] = {g_dome.at[0], g_dome.at[1], g_dome.at[2], out * out};
+    dev->SetPixelShaderConstantF(218, g_dome.radius ? c : kAnywhere[0], 1);
+}
+
 HRESULT STDMETHODCALLTYPE DrawIndexed(IDirect3DDevice9* dev, D3DPRIMITIVETYPE t, INT base, UINT lo, UINT n, UINT start, UINT prims) {
     HRESULT hr;
     motion::Draw vectors(dev);
     if (frame::vertexKind() == frame::Kind::Interface && (g_fitX * g_fitY != 1 || cfg.sideBySide) && t == D3DPT_TRIANGLELIST && drawInterface(dev, base, lo, n, start, prims, hr)) return hr;
     if (!frame::swaps()) {
-        const bool mask = frame::pixelKind() == frame::Kind::ShadowMask && contact::maskStarts(dev);
+        const auto kind = frame::pixelKind();
+        if (cfg.smoothShadows && frame::vertexKind() == frame::Kind::ShadowArea) domeDrawn(dev);
+        else if (cfg.smoothShadows && kind == frame::Kind::ShadowMask) {
+            if (!g_domeNew) dev->SetPixelShaderConstantF(218, kAnywhere[0], 2);
+            g_domeNew = false;
+        }
+        const bool mask = kind == frame::Kind::ShadowMask && contact::maskStarts(dev);
         hr = o_DrawIndexed(dev, t, base, lo, n, start, prims);
         if (mask) contact::maskEnds(dev);
         else if (vectors.again()) o_DrawIndexed(dev, t, base, lo, n, start, prims);
@@ -1325,6 +1386,7 @@ void setupDevice(IDirect3DDevice9* dev, D3DFORMAT fmt) {
     updateFit();
     float map[4] = {float(g_shadowSize), 1.f / g_shadowSize};
     dev->SetPixelShaderConstantF(220, map, 1);
+    dev->SetPixelShaderConstantF(218, kAnywhere[0], 2);
     for (auto& s : g_samplers) s = Sampler();
     if (cfg.aniso > 1)
         for (DWORD i = 0; i < 16; i++) frame::raw.SetSamplerState(dev, i, D3DSAMP_MAXANISOTROPY, cfg.aniso);
