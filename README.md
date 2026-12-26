@@ -13,7 +13,7 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 - **Shadows hitting water are now filtered properly**
 - **Seriously, shadows look so much better now** oh my god.
 - **Full LOD at all distances**
-- **Application native supersampling** FXAA remains but if you have the GPU horsepower.
+- **Application native supersampling** FXAA remains, but if you have the GPU horsepower this results in the best image quality.
 - **DLSS and FSR** antialiasing and upscaling, with motion vectors taken from the game itself. Cheaper than supersampling and visually great to my eye. DLSS needs an Nvidia RTX card; FSR works on any graphics card.
 - **Real HDR output** using the game's own internal 16-bit HDR rendering. In-game HDR menu for separate brightness for the scene and the interface. Off by default.
 - **WiiU Mii and Xbox 360 Avatar racers added to the roster** requires a copy of the Xbox 360 version. Doesn't overwrite existing racers.
