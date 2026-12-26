@@ -11,7 +11,7 @@
 
 namespace helper {
 
-constexpr uint32_t kVersion = 7;
+constexpr uint32_t kVersion = 8;
 constexpr int kViews = 4, kJobs = 16; // jobs kept at a time; more than can be on their way
 
 constexpr uint64_t given(uint64_t job) { return job * 3 - 2; }
@@ -22,9 +22,9 @@ enum class Vendor : uint32_t { Copy, Fsr, Dlss, None }; // Copy: for tests, hand
 enum class State : uint32_t { Starting, Ready, Failed };
 enum class Work : uint32_t { Upscale, Generate };
 
-enum Slot : uint32_t { Colour, Depth, Motion, Exposure, Result, Screen, Between, Was, Bare };
-// Was: the depth with every point as far away as it was a frame ago. Bare: Screen without the interface.
-constexpr int kSlots = 9;
+enum Slot : uint32_t { Colour, Depth, Motion, Exposure, Result, Screen, Between, Was };
+// Was: the depth with every point as far away as it was a frame ago. Screen: the finished picture, without the interface.
+constexpr int kSlots = 8;
 
 struct Picture {
     uint64_t handle; // 0: not used

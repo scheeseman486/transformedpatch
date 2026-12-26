@@ -1,6 +1,10 @@
 #include "racers/install.h"
 
 #include "assets/embedded.h"
+#include "core/ini.h"
+#include "fix/data_folder.h"
+#include "fix/table_changes.h"
+#include "platform/log.h"
 #include "platform/paths.h"
 #include "platform/win.h"
 #include "racers/convert.h"
@@ -14,7 +18,7 @@ namespace tl::racers {
 
 namespace {
 
-// Console paths of the six packages; installed under Data\ in lower case.
+// Console paths of the six packages; installed under Data\ in the patch's folder, in lower case.
 const char* const kPackages[] = {
     "characters/Avatar/Avatar", "localcharacters/Avatar/Avatar", "fecharacters/Avatar_Fe/Avatar_Fe",
     "characters/Mii/Mii",       "localcharacters/Mii/Mii",       "fecharacters/Mii_Fe/Mii_Fe",
@@ -26,11 +30,22 @@ std::wstring backslashes(std::wstring s) {
     std::replace(s.begin(), s.end(), L'/', L'\\');
     return s;
 }
-std::wstring installedPath(const std::wstring& gameDir, int i) {
-    return gameDir + L"\\Data\\" + backslashes(win::wide(lower(kPackages[i / 2]))) + win::wide(kHalves[i % 2]) + L".spc";
+std::wstring patchDir(const std::wstring& gameDir) { return gameDir + L"\\TransformedPatch"; }
+std::wstring dataDir(const std::wstring& gameDir) { return patchDir(gameDir) + L"\\Data"; }
+std::wstring gridPath(const std::wstring& gameDir) { return patchDir(gameDir) + L"\\gridext.asi"; }
+std::wstring switchPath(const std::wstring& gameDir) { return gameDir + L"\\" + table_changes::kFile; }
+std::wstring stagingDir(const std::wstring& gameDir) { return patchDir(gameDir) + L"\\.racers-import"; }
+
+// Where a set's files go, relative to a Data folder.
+std::vector<std::wstring> filesOf(Who who) {
+    if (who == Who::Miku)
+        return mikuInstalledFiles();
+    std::vector<std::wstring> out;
+    for (int i = 0; i < kFiles; ++i)
+        out.push_back(backslashes(win::wide(lower(kPackages[i / 2]))) + win::wide(kHalves[i % 2]) + L".spc");
+    return out;
 }
-std::wstring gridPath(const std::wstring& gameDir) { return gameDir + L"\\gridext.asi"; }
-std::wstring stagingDir(const std::wstring& gameDir) { return gameDir + L"\\Data\\.racers-import"; }
+constexpr Who kBoth[] = {Who::AvatarMii, Who::Miku};
 
 constexpr const char* kCantWrite = "The game folder can't be written to.";
 constexpr const char* kWrongGame = "This copy of the game isn't supported.";
@@ -42,10 +57,11 @@ struct RacerTable {
     std::wstring archive;  // Data\GameData.M00
     u32 offset = 0, size = 0;
     std::string file;      // the whole archive, when read for writing
-    Bytes plain;
+    Bytes enc, plain;      // the table, as it is there and decoded
     // The fields to switch, by Who. Avatar and Mii: available and unlocked, each. Miku's entry
     // (Charmy Bee) is unlocked in the stock table; only its availability changes.
     std::vector<std::size_t> value[2];
+    // As older versions switched them on: in the game's own file.
     bool on(Who who) const {
         bool bad = false;
         const Data d(plain, &bad);
@@ -64,8 +80,6 @@ struct RacerTable {
         return bad;
     }
 };
-constexpr Who other(Who who) { return who == Who::Miku ? Who::AvatarMii : Who::Miku; }
-
 std::string readTable(const std::wstring& gameDir, RacerTable& t, bool whole) {
     if (!readGameKeys(gameDir + L"\\" + kGameExeName, t.keys))
         return kWrongGame;
@@ -91,6 +105,7 @@ std::string readTable(const std::wstring& gameDir, RacerTable& t, bool whole) {
         if (!f.open(t.archive) || !f.read(t.offset, enc.data(), enc.size()))
             return "The game's files can't be read.";
     }
+    t.enc = enc;
     t.plain = zatDecode(enc.data(), enc.size(), t.keys.zat);
     if (zatEncode(t.plain, t.keys.zat) != enc)
         return kWrongGame;
@@ -122,16 +137,61 @@ std::string readTable(const std::wstring& gameDir, RacerTable& t, bool whole) {
     return "";
 }
 
-// Writes them on or off into the archive, as a whole new file.
-std::string writeTable(RacerTable& t, Who who, bool on) {
-    for (std::size_t v : t.value[static_cast<int>(who)])
-        put32(t.plain, v, on ? 1 : 0);
-    const Bytes enc = zatEncode(t.plain, t.keys.zat);
-    std::string file = t.file;
-    std::memcpy(file.data() + t.offset, enc.data(), enc.size());
-    if (!win::writeFileAtomic(t.archive, file))
+// Which sets are on: TransformedPatch\racers.ini, with the bytes that changes in the game's table. The fix changes them in
+// memory as the game reads its file, which is never written to (fix/table_changes.h).
+struct Switches {
+    bool on[2] = {};
+    bool any() const { return on[0] || on[1]; }
+    bool& operator[](Who who) { return on[static_cast<int>(who)]; }
+};
+constexpr const char* kSwitchKeys[] = {"AvatarMii", "Miku"};
+
+Switches readSwitches(const std::wstring& gameDir) {
+    Switches s;
+    std::string text;
+    Ini ini;
+    if (win::readFile(switchPath(gameDir), text)) {
+        ini.parse(text);
+        for (const Who who : kBoth)
+            s[who] = ini.getInt("Racers", kSwitchKeys[static_cast<int>(who)], 0) == 1;
+    }
+    return s;
+}
+
+// The file for these, from the game's table as shipped; "" for none.
+std::string switchText(const RacerTable& t, Switches s) {
+    if (!s.any())
+        return "";
+    Bytes plain = t.plain;
+    std::string out = "; Written by Transformed Launcher: the added racers that are on, and what that changes in memory.\r\n[Racers]\r\n";
+    for (const Who who : kBoth) {
+        for (std::size_t v : t.value[static_cast<int>(who)])
+            put32(plain, v, s[who] ? 1 : 0);
+        out += std::string(kSwitchKeys[static_cast<int>(who)]) + (s[who] ? "=1\r\n" : "=0\r\n");
+    }
+    out += "[GameData.M00]\r\n";
+    const Bytes enc = zatEncode(plain, t.keys.zat);
+    for (std::size_t i = 0; i < enc.size(); ++i)
+        if (enc[i] != t.enc[i])
+            out += std::to_string(t.offset + i) + "=" + std::to_string(t.enc[i]) + "," + std::to_string(enc[i]) + "\r\n";
+    return out;
+}
+
+// Puts the switches and the grid plugin that goes with them in place: `text` from switchText(), the plugin first, so the
+// game never lists more racers than its grid shows.
+bool writeIfChanged(const std::wstring& path, const std::string& data) {
+    std::string old;
+    return (win::readFile(path, old) && old == data) || win::writeFileAtomic(path, data);
+}
+bool deleted(const std::wstring& path) { return !win::fileExists(path) || DeleteFileW(path.c_str()); }
+std::string writeSwitches(const std::wstring& gameDir, const std::string& text) {
+    if (text.empty())
+        return deleted(switchPath(gameDir)) && deleted(gridPath(gameDir)) ? "" : kCantWrite;
+    const std::string plugin = unpackAsset("gridext.asi");
+    if (plugin.empty())
+        return "This build lacks the character grid plugin.";
+    if (!win::ensureDir(patchDir(gameDir)) || !writeIfChanged(gridPath(gameDir), plugin) || !writeIfChanged(switchPath(gameDir), text))
         return kCantWrite;
-    t.file = std::move(file);
     return "";
 }
 
@@ -182,21 +242,13 @@ struct Journal {
     };
     std::vector<Moved> files;
     std::vector<std::wstring> dirs;
-    bool gridWritten = false, gridHad = false;
-    std::string gridOld;
-    bool tableWritten = false;
-    std::string tableOld;
+    bool switched = false;
+    std::string switchesOld;
 };
 
-void undo(const std::wstring& gameDir, const RacerTable& t, Journal& j) {
-    if (j.tableWritten)
-        win::writeFileAtomic(t.archive, j.tableOld);
-    if (j.gridWritten) {
-        if (j.gridHad)
-            win::writeFileAtomic(gridPath(gameDir), j.gridOld);
-        else
-            DeleteFileW(gridPath(gameDir).c_str());
-    }
+void undo(const std::wstring& gameDir, Journal& j) {
+    if (j.switched)
+        writeSwitches(gameDir, j.switchesOld);
     for (auto it = j.files.rbegin(); it != j.files.rend(); ++it) {
         DeleteFileW(it->target.c_str());
         if (!it->backup.empty())
@@ -213,12 +265,11 @@ struct NewFile {
     std::wstring target, staged;
 };
 
-std::string commit(const std::wstring& gameDir, Who who, const std::vector<NewFile>& files, const std::string& plugin,
-                   RacerTable& t, Journal& j) {
+std::string commit(const std::wstring& gameDir, Who who, const std::vector<NewFile>& files, const RacerTable& t, Journal& j) {
     const std::wstring staging = stagingDir(gameDir);
     for (std::size_t i = 0; i < files.size(); ++i) {
         const std::wstring& target = files[i].target;
-        if (!makeParents(gameDir + L"\\Data", target, j.dirs))
+        if (!makeParents(patchDir(gameDir), target, j.dirs))
             return kCantWrite;
         Journal::Moved m{target, {}};
         if (win::fileExists(target)) {
@@ -230,31 +281,23 @@ std::string commit(const std::wstring& gameDir, Who who, const std::vector<NewFi
         if (!MoveFileExW(files[i].staged.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING))
             return kCantWrite;
     }
-    j.gridHad = win::readFile(gridPath(gameDir), j.gridOld);
-    if (!j.gridHad || j.gridOld != plugin) {
-        j.gridWritten = true;
-        if (!win::writeFileAtomic(gridPath(gameDir), plugin))
-            return kCantWrite;
-    }
-    if (!t.on(who)) {
-        j.tableOld = t.file;
-        j.tableWritten = true;
-        if (std::string e = writeTable(t, who, true); !e.empty())
-            return e;
-    }
-    return "";
+    Switches s = readSwitches(gameDir);
+    j.switchesOld = switchText(t, s);
+    j.switched = true;
+    s[who] = true;
+    return writeSwitches(gameDir, switchText(t, s));
 }
 
 // Moves the staged files in and turns the racers on; cancelled or failed, everything goes back.
 // Leaves no staging folder.
-std::string finish(const std::wstring& gameDir, Who who, const std::vector<NewFile>& files, const std::string& plugin,
-                   RacerTable& t, ImportProgress& progress) {
+std::string finish(const std::wstring& gameDir, Who who, const std::vector<NewFile>& files, const RacerTable& t,
+                   ImportProgress& progress) {
     Journal j;
-    std::string e = commit(gameDir, who, files, plugin, t, j);
+    std::string e = commit(gameDir, who, files, t, j);
     if (e.empty() && progress.cancel.load())
         e = kCancelled;  // a cancel during the last step still puts everything back
     if (!e.empty())
-        undo(gameDir, t, j);
+        undo(gameDir, j);
     removeTree(stagingDir(gameDir));
     if (e.empty())
         progress.set(1.f);
@@ -301,52 +344,106 @@ std::wstring findDiscImage(const std::wstring& gameDir) {
 RacerStatus racerStatus(const std::wstring& gameDir, Who who) {
     RacerStatus s;
     s.installed = true;
-    if (who == Who::Miku) {
-        for (const std::wstring& f : mikuInstalledFiles())
-            s.installed = s.installed && win::fileExists(gameDir + L"\\Data\\" + f);
-    } else {
-        for (int i = 0; i < kFiles; ++i)
-            s.installed = s.installed && win::fileExists(installedPath(gameDir, i));
-    }
-    RacerTable t;
-    s.enabled = readTable(gameDir, t, false).empty() && t.on(who);
+    for (const std::wstring& f : filesOf(who))
+        s.installed = s.installed && win::fileExists(dataDir(gameDir) + L"\\" + f);
+    s.enabled = readSwitches(gameDir)[who];
     return s;
 }
 
 std::string setRacersEnabled(const std::wstring& gameDir, Who who, bool on) {
     RacerTable t;
-    if (std::string e = readTable(gameDir, t, true); !e.empty())
+    if (std::string e = readTable(gameDir, t, false); !e.empty())
         return e;
-    const std::wstring grid = gridPath(gameDir);
-    if (on) {
-        // The grid plugin first, so the game never lists more racers than its grid shows.
-        const std::string plugin = unpackAsset("gridext.asi");
-        if (plugin.empty())
-            return "This build lacks the character grid plugin.";
-        std::string old;
-        const bool had = win::readFile(grid, old);
-        const bool write = !had || old != plugin;
-        if (write && !win::writeFileAtomic(grid, plugin))
-            return kCantWrite;
-        if (!t.on(who)) {
-            if (std::string e = writeTable(t, who, true); !e.empty()) {
-                if (write) {
-                    if (had)
-                        win::writeFileAtomic(grid, old);
-                    else
-                        DeleteFileW(grid.c_str());
-                }
-                return e;
-            }
+    Switches s = readSwitches(gameDir);
+    s[who] = on;
+    return writeSwitches(gameDir, switchText(t, s));
+}
+
+namespace {
+// Adds the names of the files in one folder of `root`.
+void addFilesIn(const std::wstring& root, const std::wstring& folder, std::vector<std::wstring>& out) {
+    WIN32_FIND_DATAW f;
+    HANDLE h = FindFirstFileW((root + L"\\" + folder + L"*").c_str(), &f);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    do {
+        if (!(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            out.push_back(folder + f.cFileName);
+    } while (FindNextFileW(h, &f));
+    FindClose(h);
+}
+} // namespace
+
+std::string moveOldRacers(const std::wstring& gameDir) {
+    const std::wstring old = gameDir + L"\\Data";
+    RacerTable t;
+    if (!readTable(gameDir, t, true).empty())
+        return "";  // not the game they were made for: there's nothing of ours in it
+    Switches s = readSwitches(gameDir);
+    bool found = false;
+    std::vector<std::wstring> made, dirs;
+    for (const Who who : kBoth) {
+        if (t.on(who)) {
+            log::write("racers: %s were on in the game's own files", kSwitchKeys[static_cast<int>(who)]);
+            s[who] = found = true;
         }
-        return "";
+        std::vector<std::wstring> files = filesOf(who);
+        // The sounds the mod replaced have numbers only it knows. Nothing else was ever in that folder.
+        if (who == Who::Miku)
+            addFilesIn(old, L"sound\\miku\\", files);
+        for (const std::wstring& f : files) {
+            const std::wstring from = old + L"\\" + f, to = dataDir(gameDir) + L"\\" + f;
+            for (std::size_t i = f.rfind(L'\\'); i != std::wstring::npos && i; i = f.rfind(L'\\', i - 1))
+                dirs.push_back(old + L"\\" + f.substr(0, i));
+            if (!win::fileExists(from))
+                continue;
+            found = true;
+            SetFileAttributesW(from.c_str(), FILE_ATTRIBUTE_NORMAL);
+            if (!win::ensureDir(patchDir(gameDir)) || !makeParents(patchDir(gameDir), to, made) ||
+                !(win::fileExists(to) ? DeleteFileW(from.c_str()) : MoveFileExW(from.c_str(), to.c_str(), 0)))
+                return kCantWrite;
+        }
     }
-    if (t.any(who))
-        if (std::string e = writeTable(t, who, false); !e.empty())
-            return e;
-    if (!t.any(other(who)) && win::fileExists(grid) && !DeleteFileW(grid.c_str()))
-        return kCantWrite;
+    if (win::dirExists(old + L"\\.racers-import"))
+        removeTree(old + L"\\.racers-import");  // an import that was cut off
+    const bool changed = t.any(Who::AvatarMii) || t.any(Who::Miku);
+    if (!found && !changed)
+        return "";
+    // The switches first, then the game's own table as it was shipped: cut off in between, the next start carries on.
+    std::string file = std::move(t.file);
+    for (const Who who : kBoth)
+        for (std::size_t v : t.value[static_cast<int>(who)])
+            put32(t.plain, v, 0);
+    t.enc = zatEncode(t.plain, t.keys.zat);
+    if (std::string e = writeSwitches(gameDir, switchText(t, s)); !e.empty())
+        return e;
+    if (changed) {
+        std::memcpy(file.data() + t.offset, t.enc.data(), t.enc.size());
+        if (!win::writeFileAtomic(t.archive, file))
+            return kCantWrite;
+    }
+    // The folders they were in, where that leaves them empty: the innermost first.
+    std::sort(dirs.begin(), dirs.end(), [](const std::wstring& a, const std::wstring& b) { return a.size() > b.size(); });
+    dirs.erase(std::unique(dirs.begin(), dirs.end()), dirs.end());
+    for (const std::wstring& d : dirs)
+        RemoveDirectoryW(d.c_str());
+    log::write("racers: moved out of the game's Data folder");
     return "";
+}
+
+std::string refreshRacers(const std::wstring& gameDir) {
+    Switches s = readSwitches(gameDir);
+    if (!s.any())
+        return win::fileExists(gridPath(gameDir)) || win::fileExists(switchPath(gameDir)) ? writeSwitches(gameDir, "") : "";
+    for (const Who who : kBoth)
+        if (s[who] && !racerStatus(gameDir, who).installed) {
+            log::write("racers: %s files are missing, switched off", kSwitchKeys[static_cast<int>(who)]);
+            s[who] = false;
+        }
+    RacerTable t;
+    if (std::string e = readTable(gameDir, t, false); !e.empty())
+        return e;
+    return writeSwitches(gameDir, switchText(t, s));
 }
 
 std::string importRacers(const std::wstring& gameDir, const std::wstring& image, ImportProgress& progress) {
@@ -364,19 +461,16 @@ std::string importRacers(const std::wstring& gameDir, const std::wstring& image,
     if (!hasRacers(disc))
         return "This disc doesn't have the Avatar and Mii racers.";
     RacerTable table;
-    if (std::string e = readTable(gameDir, table, true); !e.empty())
+    if (std::string e = readTable(gameDir, table, false); !e.empty())
         return e;
-    const std::string plugin = unpackAsset("gridext.asi");
-    if (plugin.empty())
-        return "This build lacks the character grid plugin.";
     if (cancelled())
         return kCancelled;
     progress.set(0.03f);
 
-    // Convert into a folder of our own under Data\, on the same drive as the targets.
+    // Convert into a folder of our own, on the same drive as the targets.
     const std::wstring staging = stagingDir(gameDir);
     removeTree(staging);
-    if (!CreateDirectoryW(staging.c_str(), nullptr))
+    if (!win::ensureDir(patchDir(gameDir)) || !CreateDirectoryW(staging.c_str(), nullptr))
         return kCantWrite;
     PcLibrary lib(pc);
     lib.onScan = [&](std::size_t n, std::size_t) {
@@ -417,23 +511,21 @@ std::string importRacers(const std::wstring& gameDir, const std::wstring& image,
     }
 
     std::vector<NewFile> files;
+    const std::vector<std::wstring> names = filesOf(Who::AvatarMii);
     for (int i = 0; i < kFiles; ++i)
-        files.push_back({installedPath(gameDir, i), stagedPath(staging, i)});
-    return finish(gameDir, Who::AvatarMii, files, plugin, table, progress);
+        files.push_back({dataDir(gameDir) + L"\\" + names[static_cast<std::size_t>(i)], stagedPath(staging, i)});
+    return finish(gameDir, Who::AvatarMii, files, table, progress);
 }
 
 std::string installMiku(const std::wstring& gameDir, ImportProgress& progress, const std::wstring& model, const std::wstring& voice) {
     auto cancelled = [&] { return progress.cancel.load(); };
     RacerTable table;
-    if (std::string e = readTable(gameDir, table, true); !e.empty())
+    if (std::string e = readTable(gameDir, table, false); !e.empty())
         return e;
-    const std::string plugin = unpackAsset("gridext.asi");
-    if (plugin.empty())
-        return "This build lacks the character grid plugin.";
 
     const std::wstring staging = stagingDir(gameDir);
     removeTree(staging);
-    if (!CreateDirectoryW(staging.c_str(), nullptr))
+    if (!win::ensureDir(patchDir(gameDir)) || !CreateDirectoryW(staging.c_str(), nullptr))
         return kCantWrite;
     auto stop = [&](const std::string& e) {
         removeTree(staging);
@@ -493,8 +585,8 @@ std::string installMiku(const std::wstring& gameDir, ImportProgress& progress, c
         return stop(e);
     std::vector<NewFile> put;
     for (const MikuFile& f : converted)
-        put.push_back({gameDir + L"\\Data\\" + f.path, f.from});
-    return finish(gameDir, Who::Miku, put, plugin, table, progress);
+        put.push_back({dataDir(gameDir) + L"\\" + f.path, f.from});
+    return finish(gameDir, Who::Miku, put, table, progress);
 }
 
 } // namespace tl::racers

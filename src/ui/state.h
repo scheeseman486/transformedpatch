@@ -37,7 +37,8 @@ struct PadView {
     bool rebindable() const { return device >= 0 && sdlId != 0 && bind.layoutKnown; }
 };
 
-// A set of extra racers on the Mods page (docs/PLAN.md §6, Racers): Avatar and Mii, or Hatsune
+// Something that gets installed with a popover: Nvidia's DLSS library on Display (a download), or a set of
+// extra racers on the Mods page (docs/PLAN.md §6, Racers): Avatar and Mii, or Hatsune
 // Miku, who is downloaded instead of imported and goes straight to Running, or is made from
 // downloads the user already has (Files).
 struct RacersView {
@@ -66,6 +67,7 @@ struct RacersView {
 struct FixView {
     bool busy = false;  // its files are being written
     std::string error;  // why they couldn't be: on Main and Fixes
+    bool updated = false;  // this start updated another version: Main says so
 };
 
 // The upscalers folder beside the game (docs/TEMPORAL.md): the patch's helper and each maker's files.
@@ -82,6 +84,7 @@ struct AppState {
     Profile* profile = nullptr;
     DisplayMode desktop;
     std::vector<Adapter> adapters;
+    std::vector<std::string> cards;  // every graphics card, also one without a screen
     bool adaptersReady = false;
     std::vector<PadView> pads;
     bool padsReady = false;   // DirectInput has been asked at least once
@@ -130,10 +133,12 @@ struct AppState {
     bool requestUseMikuFiles = false;  // install from miku.files
     int requestMikuSwitch = -1;   // switch her off (0) or on (1)
 
-    RacersView racers, miku;
-    // One popover at a time: whichever set is being installed.
-    bool racersPopover() const { return racers.popover() || miku.popover(); }
-    bool racersImporting() const { return racers.importing() || miku.importing(); }
+    bool requestDlss = false;     // download Nvidia's library
+
+    RacersView racers, miku, dlss;
+    // One popover at a time: whichever is being installed.
+    bool installPopover() const { return racers.popover() || miku.popover() || dlss.popover(); }
+    bool installing() const { return racers.importing() || miku.importing() || dlss.importing(); }
     bool racersBusy() const { return racers.busy || miku.busy; }
     FixView fix;
     UpscalerFiles upscalers;

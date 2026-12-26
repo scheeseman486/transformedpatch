@@ -69,13 +69,25 @@ Hatsune Miku is a character of Crypton Future Media.
 
 The copies in `assets/fonts/` are subsets: Latin (Basic Latin, Latin-1, Œ œ Ÿ, typographic punctuation, €, arrows) with hinting and layout tables removed. Neither family has a Reserved Font Name.
 
-## DXVK (installed with the fix)
+## In the release zip, beside the launcher
 
 | Program | Version | Licence | Source |
 |---|---|---|---|
-| DXVK, its 32-bit `d3d9.dll` only, unmodified | 2.5.1 | zlib | https://github.com/doitsujin/dxvk, release v2.5.1 |
+| DXVK, its 32-bit `d3d9.dll` only, unmodified, as `dxvk\d3d9.dll` | 2.5.1 | zlib | https://github.com/doitsujin/dxvk, release v2.5.1 |
+| AMD FidelityFX SDK: `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` (FSR), unmodified, in `upscalers\` | 2.4.0 | AMD's own: binaries may be passed on with its notice, no reverse engineering | https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, release v2.4.0 |
 
-The build downloads the official release archive, checked by SHA-256 (`cmake/deps.cmake`). The fix's loader uses it on Windows only; under Proton the game uses Proton's own DXVK. Both release zips ship it as `dxvk\d3d9.dll`, with its licence. The launcher never writes or removes it, so users can supply their own.
+The build downloads DXVK's official release archive, checked by SHA-256 (`cmake/deps.cmake`). The fix's loader uses it on Windows only; under Proton the game uses Proton's own DXVK. AMD's files come from its release archive too, with AMD's full licence text beside them in the zip. The launcher never writes or removes any of these, so users can supply their own.
+
+## NVIDIA DLSS
+
+This software uses NVIDIA DLSS. © NVIDIA Corporation.
+
+| Part | Version | Licence | Source |
+|---|---|---|---|
+| The DLSS SDK's static library, linked into `TransformedUpscaler.exe` | 310.9.16 | NVIDIA RTX SDKs License | https://github.com/NVIDIA/DLSS, tag v310.9.16 |
+| `nvngx_dlss.dll` (**not redistributed**) | 310.9.16 | NVIDIA RTX SDKs License | The same. The launcher downloads it to the user's own machine when they ask for it, unmodified and checked by SHA-256. |
+
+It isn't covered by the project's BSD licence, and runs on Nvidia graphics cards only.
 
 ## Libraries (linked statically)
 
@@ -87,6 +99,7 @@ The build downloads the official release archive, checked by SHA-256 (`cmake/dep
 | zlib, as bundled in FreeType | 1.3.1 | zlib |
 | libwebp (decoder only) | 1.6.0 | BSD-3-Clause, with its patent grant |
 | tinyxml2 | 11.0.0 | zlib |
+| Vulkan headers (in `TransformedUpscaler.exe`, built from the headers only) | 1.4.370 | Apache-2.0 or MIT; used under MIT |
 | mingw-w64 runtime | as shipped with the toolchain | ZPL / MIT-style, as listed in its `COPYING` |
 
-Each licence text, DXVK's included, is in `licenses/` and is built into `Launcher.exe`: Settings › Licences shows it, and `Launcher.exe --licenses` prints it.
+Each licence text, also those of DXVK, FSR and DLSS, is in `licenses/` and is built into `Launcher.exe`: Settings › Licences shows it, and `Launcher.exe --licenses` prints it.

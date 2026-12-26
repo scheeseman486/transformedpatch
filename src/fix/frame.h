@@ -81,7 +81,8 @@ struct Picture {
 // read filtered. Works while there is a back buffer of our own.
 void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* shader, std::initializer_list<IDirect3DBaseTexture9*> from,
           const float (&c)[16], bool inScene, const RECT* part = nullptr, DWORD smooth = 0, const float (*more)[16] = nullptr, UINT blocks = 1, // more: c4 to c7, and on from there
-          IDirect3DSurface9* depth = nullptr); // the shader's own distances go there, and `to`, which is as large, stays as it is
+          IDirect3DSurface9* depth = nullptr, // the shader's own distances go there, and `to`, which is as large, stays as it is
+          DWORD channels = 15);
 
 enum class View { None, Luminance, Motion };
 
@@ -106,6 +107,7 @@ const Wants& wants();
 IDirect3DTexture9* exposure(); // the game's, 1 x 1, of the last frame. With temporal or the brightness view
 
 IDirect3DSurface9* backBuffer(); // ours, or null when the game draws straight to the screen's
+bool sceneThere();               // the finished scene is in it, and only the interface still comes
 
 // Around the game's composite, FXAA and lens water draws: gives them our pictures to draw to and read from.
 bool swaps(); // whether there's anything to do

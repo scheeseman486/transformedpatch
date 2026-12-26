@@ -178,7 +178,6 @@ struct Fsr final : Vendor {
         f.frameGenerationEnabled = true;
         f.flags = FFX_FRAMEGENERATION_FLAG_NO_SWAPCHAIN_CONTEXT_NOTIFY | (j.debug ? FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_VIEW | FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_RESET_INDICATORS : 0); // showing the pictures is the game's work
         f.generationRect = all;
-        f.HUDLessColor = resource(p.bare, FFX_API_RESOURCE_STATE_COMPUTE_READ); // what differs from it is interface, and stays where it is
         f.frameID = j.frame;
         const uint32_t r1 = configure(&c.context, &f.header);
         ffxDispatchDescFrameGenerationPrepareV2 q = {};

@@ -1,5 +1,5 @@
 // Hatsune Miku as an extra racer, in memory only. She takes the place of Charmy Bee, a racer the PC version lists but has
-// no files for (racers/miku.cpp puts hers in Data\, and its switch turns the entry on). The mod she comes from is made over
+// no files for (racers/miku.cpp puts hers in the patch's own data folder, and its switch turns the entry on). The mod she comes from is made over
 // Danica Patrick, so she drives as Danica does: same handling, same engine. Danica herself stays as she is.
 #pragma once
 #include <windows.h>
@@ -101,7 +101,7 @@ extern "C" __attribute__((used)) void __cdecl mikuCrushed(const u32* racer) {
     for (int i = 0; i < 0x21; i++) if (t[i][0] == r) { if (u32 n = r == *racer ? t[i][1] : toMine(t[i][1])) ((void(__cdecl*)(u32, int, int, int))0x748290)(n, 1, 0, 2000); return; }
 }
 
-// ---- Her sounds: Data\sound\miku\, her voice bank by name and the rest by number. The announcer lines, chant and All-Star music sit
+// ---- Her sounds: sound\miku\ in that folder, her voice bank by name and the rest by number. The announcer lines, chant and All-Star music sit
 // in banks she shares with Danica, so hers open in place of Danica's when they were asked for Miku.
 static int(__thiscall* openReal)(void*, u32, int, u32*, bool*, void*);
 static int(__thiscall* openNamedReal)(void*, const wchar_t*, int, u32*, bool*, void*);
@@ -136,7 +136,7 @@ static const struct { u32 like, name; } kPictures[] = {{0x6dc641af, 0xdd99413e},
 
 static void readCells() {
     static bool once; if (once) return; once = true;
-    HANDLE f = CreateFileW(L"Data\\fecharacters\\charmybee_fe\\pictures.dat", GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (f == INVALID_HANDLE_VALUE) { say("Miku: no pictures"); return; }
+    HANDLE f = CreateFileW(data_folder::find(L"fecharacters\\charmybee_fe\\pictures.dat").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (f == INVALID_HANDLE_VALUE) { say("Miku: no pictures"); return; }
     DWORD n = GetFileSize(f, nullptr), got = 0; if (n < 8 || n > 4000000) { CloseHandle(f); return; }
     std::vector<BYTE> b(n); const bool ok = ReadFile(f, b.data(), n, &got, nullptr) && got == n; CloseHandle(f);
     const u32* h = (u32*)b.data(); if (!ok || h[0] != 0x554b494d || h[1] > 16 || 8 + h[1] * sizeof(Cell) > n) return;

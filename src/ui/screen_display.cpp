@@ -1,6 +1,7 @@
 // Display (docs/PLAN.md §6, mockup R2): the screen, split-screen, and anti-aliasing with upscaling.
 // The game's own options go to settings.xml, the patch's to TransformedFix.ini.
 
+#include "app/dlss_download.h"
 #include "core/quality.h"
 #include "ui/screens.h"
 #include "ui/widgets.h"
@@ -112,15 +113,17 @@ void screenSection(Ctx& c, float x, float y, float w) {
 
 // Anti-aliasing: the game's own FXAA, or FSR or DLSS in its place (docs/TEMPORAL.md), which can also draw
 // the scene at fewer pixels and enlarge it. DLSS needs an Nvidia RTX card, and Nvidia's file, which the
-// patch doesn't include: the player puts their own in the upscalers folder.
+// patch doesn't include: it's downloaded from Nvidia, or the player puts their own in the upscalers folder.
 void antialiasingSection(Ctx& c, float x, float y, float w) {
     AppState& st = c.st;
     GameSettings& s = st.profile->settings;
     PatchSettings& p = st.profile->patch;
     const UpscalerFiles& f = st.upscalers;
-    // Any card the game could use. Until they're known, DLSS isn't held back.
-    const bool rtx = !st.adaptersReady || st.adapters.empty() ||
-                     std::any_of(st.adapters.begin(), st.adapters.end(), [](const Adapter& a) { return containsNoCase(a.name, "RTX"); });
+    // Any card in the computer: DXVK starts the game on a laptop's Nvidia chip even if its screen is on the other
+    // one. Until they're known, DLSS isn't held back.
+    const auto isRtx = [](const std::string& name) { return containsNoCase(name, "RTX"); };
+    const bool rtx = !st.adaptersReady || (st.adapters.empty() && st.cards.empty()) || std::any_of(st.cards.begin(), st.cards.end(), isRtx) ||
+                     std::any_of(st.adapters.begin(), st.adapters.end(), [&](const Adapter& a) { return isRtx(a.name); });
     const bool fsr = f.helper && f.fsr, dlss = f.helper && f.dlss && rtx;
 
     sectionHead(c, x, y, "ANTI-ALIASING AND UPSCALING");
@@ -145,9 +148,13 @@ void antialiasingSection(Ctx& c, float x, float y, float w) {
     rowNote(c, x, y + 60, note);
     y += 98;
     if (f.helper && rtx && !f.dlss) {
-        if (actionRow(c, makeId("dlssfolder"), {x, y, w, 60}, "Nvidia DLSS", "Open folder"))
+        const int i = actionRow2(c, {makeId("dlssget"), makeId("dlssfolder")}, {x, y, w, 60}, "Nvidia DLSS",
+                                 {"Download and install", "Open folder"});
+        if (i == 0)
+            st.requestDlss = true;
+        if (i == 1)
             st.requestOpenFolder = 3;
-        rowNote(c, x, y + 60, "Not included with the patch. Put Nvidia's nvngx_dlss.dll in upscalers\\");
+        rowNote(c, x, y + 60, std::to_string(kDlssMegabytes) + " MB from Nvidia. Or put your own nvngx_dlss.dll in upscalers\\");
         y += 98;
     }
 
@@ -191,6 +198,52 @@ void antialiasingSection(Ctx& c, float x, float y, float w) {
 }
 
 } // namespace
+
+void drawDlssInstall(Ctx& c) {
+    AppState& st = c.st;
+    RacersView& r = st.dlss;
+    const Painter& p = c.p;
+    using S = RacersView::Stage;
+    const char* title = r.stage == S::Done ? "DLSS INSTALLED" : r.stage == S::Failed ? "INSTALL FAILED"
+                        : r.stage == S::Cancelling ? "CANCELLING" : "INSTALLING DLSS";
+    const bool chosen = antialiasing(st.profile->settings.antialias, st.profile->patch) == kAaDlss;
+    const std::string body = r.stage == S::Done     ? chosen ? "It's on." : "Choose DLSS under Anti-aliasing to use it."
+                             : r.stage == S::Failed ? r.message + " Nothing was changed."
+                             : r.stage == S::Cancelling ? "Removing what was downloaded." : "Downloading it from Nvidia's GitHub.";
+    const bool running = r.stage == S::Running || r.stage == S::Cancelling;
+
+    // Title, body, the progress bar, whose it is with the licence, the button.
+    const float w = std::min(760.0f, c.v.contentW), innerW = w - 72, creditH = 44, bh = 52;
+    const float bodyH = p.wrappedHeight(Font::Medium, 18, innerW, body, 26);
+    const Rect panel = popoverPanel(c, w, 28 + 52 + 14 + bodyH + (running ? 36 + 14 + 8 : 0) + 24 + 1 + 20 + creditH + 32 + bh + 28);
+    const float x = panel.x + 36, by = panel.b() - 28 - bh;
+    float y = panel.y + 28;
+    p.text(Font::Title, 44, x, y, col::Navy, title, 0, 52);
+    y += 52 + 14;
+    p.textWrapped(Font::Medium, 18, x, y, innerW, col::Ink2, body, 26);
+    if (running)
+        progressBar(c, x, y + bodyH + 36, innerW, r.progress, r.stage == S::Cancelling);
+
+    y = by - 32 - creditH;
+    p.fill({x, y - 21, innerW, 1}, col::Border);
+    p.text(Font::Medium, 18, x, y, col::Ink2, "\xC2\xA9 NVIDIA Corporation. Its licence applies.", 0, creditH);
+    const float lw = buttonWidth(c, "Licence", 16, false);
+    if (button(c, makeId("dlsslicence"), {x + innerW - lw, y, lw, creditH}, "Licence", ButtonStyle::Outline))
+        st.requestOpenPage = kDlssLicencePage;
+
+    static const Btn kEast = Btn::East;
+    const char* text = r.stage == S::Cancelling ? "Cancelling\xE2\x80\xA6" : running ? "Cancel" : "OK";
+    const float bw = std::max(150.0f, buttonWidth(c, text, 16, true));
+    const bool closed = button(c, makeId("dlssbutton"), {panel.r() - 36 - bw, by, bw, bh}, text,
+                               running ? ButtonStyle::Light : ButtonStyle::Primary, 16, &kEast) || c.ui.input().back;
+    if (closed && r.stage == S::Running)
+        st.requestCancelImport = true;
+    else if (closed && !running)
+        r.stage = S::None;
+    c.ui.setDefaultFocus(makeId("dlssbutton"));
+    const Hint hints[] = {{Btn::Dpad, "Navigate"}, {Btn::South, "Select"}, {Btn::East, running ? "Cancel" : "Close"}};
+    hintBar(c, hints);
+}
 
 void drawDisplay(Ctx& c) {
     AppState& st = c.st;

@@ -141,6 +141,44 @@ void chooseAntialiasing(int choice, bool& fxaa, PatchSettings& p) {
     p.upscaler = 0;
 }
 
+std::string patchVersion(std::string_view text) { return std::string(value(text, "Patch", "Version").value_or("")); }
+
+bool olderVersion(std::string_view a, std::string_view b) {
+    const auto part = [](std::string_view& s) {
+        int n = 0;
+        const auto r = std::from_chars(s.data(), s.data() + s.size(), n);
+        s.remove_prefix(static_cast<std::size_t>(r.ptr - s.data()));
+        if (!s.empty())
+            s.remove_prefix(1);  // the dot
+        return n;
+    };
+    for (int i = 0; i < 4; ++i)
+        if (const int x = part(a), y = part(b); x != y)
+            return x < y;
+    return false;
+}
+
+std::string renewPatchIni(std::string_view old, std::string_view fresh) {
+    std::string out(fresh), section;
+    for (std::size_t pos = 0; pos < old.size();) {
+        const std::size_t end = std::min(old.find('\n', pos), old.size());
+        const std::string_view line = trim(old.substr(pos, end - pos));
+        pos = end + 1;
+        if (line.size() >= 2 && line.front() == '[' && line.back() == ']') {
+            section = trim(line.substr(1, line.size() - 2));
+            continue;
+        }
+        const auto eq = line.find('=');
+        if (section.empty() || line.empty() || line.front() == ';' || eq == std::string_view::npos)
+            continue;
+        const std::string_view key = trim(line.substr(0, eq));
+        // As Windows reads it: the first one of a name counts.
+        if (const auto v = value(old, section, key); v && !(same(section, "Patch") && same(key, "Version")))
+            out = setIniValue(out, section, key, *v);
+    }
+    return out;
+}
+
 std::string setIniValue(std::string_view text, std::string_view section, std::string_view key, std::string_view value) {
     std::string out(text);
     const Spot spot = locate(text, section, key);

@@ -53,6 +53,10 @@ void lockedRow(Ctx& c, Rect r, std::string_view label, std::string_view value);
 
 // A line under a row, 8 below it.
 void rowNote(Ctx& c, float x, float rowBottom, std::string_view text);
+// The panel of a popover, in the middle over the dimmed page. Returns where it is.
+Rect popoverPanel(Ctx& c, float w, float h);
+// A progress bar with its percentage, 0 to 1; grey while cancelling.
+void progressBar(Ctx& c, float x, float y, float w, float share, bool cancelling);
 // A yellow box with a warning, 52 high.
 void warnBox(Ctx& c, Rect r, std::string_view text);
 

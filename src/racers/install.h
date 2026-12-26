@@ -3,9 +3,10 @@
 // the switches that turn them on and off. Avatar and Mii are imported from the user's own Xbox 360
 // disc image; Hatsune Miku is a mod from GameBanana (racers/miku.h).
 //
-// Installed: loose files under Data\. On: the racers are marked available in the game's racer
-// table (gamedata/racers.zat in Data\GameData.M00) and the character grid plugin gridext.asi is
-// beside the game, where the runtime patch's loader picks it up. The plugin stays while either is on.
+// Installed: files in TransformedPatch\Data, which the runtime patch adds to the game's own Data
+// (fix/data_folder.h). On: TransformedPatch\racers.ini says so, with what that changes in the
+// game's racer table in memory (fix/table_changes.h), and the character grid plugin gridext.asi is
+// in TransformedPatch, where the patch's loader picks it up. The game's own files are never changed.
 
 #include <atomic>
 #include <string>
@@ -15,15 +16,20 @@ namespace tl::racers {
 enum class Who { AvatarMii, Miku };
 
 struct RacerStatus {
-    bool installed = false;  // all of their files are in Data\.
-    bool enabled = false;    // available (and unlocked) in the racer table
+    bool installed = false;  // all of their files are there
+    bool enabled = false;    // switched on
 };
-// Quick: reads the small GameData index and the racer table.
 RacerStatus racerStatus(const std::wstring& gameDir, Who who);
 
 // The first *.iso beside the game exe that is this game's Xbox 360 disc with both racers on
 // it, or "". Reads only the disc's file system: a few milliseconds per image.
 std::wstring findDiscImage(const std::wstring& gameDir);
+
+// For the start-up check (app/setup.h). Up to 0.6 they were in the game's own Data folder, and switched on in
+// its racer table: moves them out and puts the table back as shipped. Does nothing if that's done. "" or an error.
+std::string moveOldRacers(const std::wstring& gameDir);
+// Works out the switches again, in case Steam updated the game's table, and keeps the grid plugin current. "" or an error.
+std::string refreshRacers(const std::wstring& gameDir);
 
 // Turns them on or off. "" on success, else a short message for the user.
 std::string setRacersEnabled(const std::wstring& gameDir, Who who, bool on);

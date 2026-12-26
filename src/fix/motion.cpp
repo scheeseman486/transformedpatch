@@ -1,6 +1,7 @@
 #include "motion.h"
 
 #include "motion_shaders.h"
+#include "overlay.h"
 #include "particles.h"
 #include "scaled.h"
 #include "slots.h"
@@ -739,16 +740,6 @@ constexpr D3DRENDERSTATETYPE kLayerStates[] = {D3DRS_COLORWRITEENABLE, D3DRS_ZWR
 DWORD g_layerGame[sizeof kLayerStates / sizeof *kLayerStates];
 bool g_layerOurs;
 
-// How much of what is behind it a draw lets through, by its blending, as a factor for the layer's alpha.
-DWORD through(DWORD over) {
-    switch (over) {
-    case D3DBLEND_ONE: case D3DBLEND_ZERO: case D3DBLEND_SRCALPHA: case D3DBLEND_INVSRCALPHA: return over;
-    case D3DBLEND_SRCCOLOR: return D3DBLEND_SRCALPHA; // a colour of its own for that isn't possible. Not seen in use
-    case D3DBLEND_INVSRCCOLOR: return D3DBLEND_INVSRCALPHA;
-    }
-    return D3DBLEND_ONE;
-}
-
 struct Rows { float m[4][4]; };
 Rows times(const float (*camera)[4], const Matrix& world, int n) { // n rows of the camera's
     Rows r = {};
@@ -860,7 +851,7 @@ bool startLayer(IDirect3DDevice9* dev) {
     setHalfway(dev, of);
 
     // Its light as the game blends it, over what is in the layer so far. Alpha: what still shows through of all that is behind.
-    const DWORD now[] = {0, 0, 1, blends ? from : D3DBLEND_ONE, blends ? over : D3DBLEND_ZERO, blends ? how : D3DBLENDOP_ADD, 1, D3DBLEND_ZERO, blends ? through(over) : D3DBLEND_ZERO, D3DBLENDOP_ADD};
+    const DWORD now[] = {0, 0, 1, blends ? from : D3DBLEND_ONE, blends ? over : D3DBLEND_ZERO, blends ? how : D3DBLENDOP_ADD, 1, D3DBLEND_ZERO, blends ? overlay::through(over) : D3DBLEND_ZERO, D3DBLENDOP_ADD};
     for (size_t i = 0; i < sizeof now / sizeof *now; i++)
         if (now[i] != g_layerGame[i]) dev->SetRenderState(kLayerStates[i], now[i]);
     mask(dev, 15);
@@ -932,7 +923,9 @@ void start(IDirect3DDevice9* dev) {
 } // namespace
 
 Draw::Draw(IDirect3DDevice9* d) : dev(d) {
-    if (g_on) start(dev);
+    if (!g_on) return;
+    start(dev);
+    if (g_rt[0] && g_rt[0] == frame::backBuffer()) overlay::start(dev);
 }
 
 bool Draw::again() {
@@ -942,6 +935,7 @@ bool Draw::again() {
 }
 
 Draw::~Draw() { // the game keeps track of layouts itself, and sets one only when it changes
+    overlay::end(dev);
     g_repeats = false;
     if (g_layerOurs) endLayer(dev);
     if (g_markOurs) {

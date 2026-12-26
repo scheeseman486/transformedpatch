@@ -14,6 +14,7 @@
 #include <string>
 #include "block_online.h"
 #include "core/patch_settings.h"
+#include "data_folder.h"
 #include "frame.h"
 #include "hdr.h"
 #include "motion.h"
@@ -22,6 +23,7 @@
 #include "temporal.h"
 #include "display_page.h"
 #include "online_play.h"
+#include "overlay.h"
 #include "pad_icons.h"
 #include "pads.h"
 #include "scaled.h"
@@ -1491,6 +1493,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     if (cfg.ownParticles == 2) contact::leaveOut(cfg.ownContact, *reinterpret_cast<const DWORD*>(0xbc0d54) / 64 % 2);
     motion::markShadows(cfg.smoothShadows && !cfg.ownContact && upscale::generates());
     particles::want(upscale::generates());
+    overlay::want(upscale::generates());
     if (!g_unpatched) {
         pads::update(logf);
         if (cfg.padIcons) pad_icons::update();
@@ -1889,6 +1892,7 @@ HRESULT WINAPI hkGetFolder(HWND w, int id, HANDLE t, DWORD f, LPWSTR path) {
         // Online play couldn't be blocked: put the game's own imports back, so it runs as shipped.
         hookImport("SHGetFolderPathW", reinterpret_cast<void*>(o_GetFolder));
         hookImport("Direct3DCreate9", reinterpret_cast<void*>(o_Direct3DCreate9));
+        data_folder::remove(hookImport);
     }
     return real(w, id, t, f, path);
 }
@@ -1907,7 +1911,7 @@ void beDpiAware() {
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(inst);
-    GetModuleFileNameW(inst, g_dir, MAX_PATH);
+    GetModuleFileNameW(nullptr, g_dir, MAX_PATH); // the game's folder: this file is in TransformedPatch
     if (wchar_t* s = wcsrchr(g_dir, L'\\')) s[1] = 0;
     wcscpy(g_ini, g_dir);
     wcscat(g_ini, L"TransformedFix.ini");
@@ -1930,6 +1934,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     o_GetFolder = reinterpret_cast<decltype(o_GetFolder)>(hookImport("SHGetFolderPathW", reinterpret_cast<void*>(hkGetFolder)));
     o_Direct3DCreate9 = reinterpret_cast<decltype(o_Direct3DCreate9)>(hookImport("Direct3DCreate9", reinterpret_cast<void*>(hkDirect3DCreate9)));
     if (cfg.padIcons) pad_icons::install(logf);
+    data_folder::install(g_dir, hookImport, iniInt(L"Debug", L"Files", 0), logf);
     logf("hooks: settings %p, d3d9 %p", (void*)o_GetFolder, (void*)o_Direct3DCreate9);
     return TRUE;
 }

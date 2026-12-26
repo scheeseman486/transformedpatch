@@ -130,10 +130,7 @@ void drawRacerImport(Ctx& c) {
     const float bodyH = p.wrappedHeight(Font::Medium, 18, innerW, body, 26);
     const float detailH = detail.empty() ? 0 : 10 + p.wrappedHeight(Font::SemiBold, 18, innerW, detail, 26);
     const float h = 28 + 52 + 14 + bodyH + detailH + (running ? 36 + 14 : 0) + (miku ? creditsH + (running ? 8 : 0) : 0) + 32 + 52 + 28;
-    const float bottom = v.H - (c.ui.mode() == InputMode::Gamepad ? metric::HintBarH : 0);
-    p.fill({0, 0, v.W, v.H}, Color(0x0B1F4D).alpha(0.45f));
-    const Rect panel{std::round((v.W - w) / 2), std::round((bottom - h) / 2), w, h};
-    p.box(panel, col::White, col::Border, 16, 1.5f);
+    const Rect panel = popoverPanel(c, w, h);
     const float x = panel.x + 36;
     float y = panel.y + 28;
     p.text(Font::Title, 44, x, y, col::Navy, title, 0, 52);
@@ -145,16 +142,7 @@ void drawRacerImport(Ctx& c) {
 
     if (running) {
         y += 36;
-        const float pct = std::clamp(r.progress, 0.0f, 1.0f);
-        char label[8];
-        std::snprintf(label, sizeof label, "%d%%", static_cast<int>(pct * 100));
-        const float lw = 64;
-        const Rect track{x, y, innerW - lw - 12, 14};
-        p.box(track, col::Row, col::RowEdge, 7, 1);
-        if (pct > 0)
-            p.fill({track.x, track.y, std::max(14.0f, track.w * pct), track.h},
-                   r.stage == S::Cancelling ? col::SwitchOff : col::Blue, 7);
-        p.textIn({track.r() + 12, track.y - 10, lw, 34}, Font::SemiBold, 18, col::Navy, label, 1.0f);
+        progressBar(c, x, y, innerW, r.progress, r.stage == S::Cancelling);
     }
 
     static const Btn kEast = Btn::East, kSouth = Btn::South;

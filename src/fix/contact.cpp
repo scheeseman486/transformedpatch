@@ -26,7 +26,7 @@ struct Shading {
     bool made, shaded, whole, split; // picture; `share` belongs to this frame; `left` is there; `solid` and g_layer are
 } g_shading[2];
 int g_now;
-frame::Picture g_movers, g_moving, g_mask, g_light, g_raw, g_way, g_off[2], g_between, g_far, g_found, g_below, g_ground;
+frame::Picture g_movers, g_moving, g_mask, g_light, g_raw, g_way, g_off, g_between, g_done, g_far, g_found, g_below, g_ground;
 frame::Picture g_layer; // flames and the like, half a frame ago
 IDirect3DBaseTexture9* g_scene;  // the game's own, with them, from its composite on
 IDirect3DBaseTexture9* g_early; // the distances that the game's occlusion was made from
@@ -43,7 +43,7 @@ Map g_maps[4];
 UINT g_mapCount;
 float g_mapHeight = 1, g_mapBias; // of the whole texture; how much nearer to the sun counts as in the way
 IDirect3DBaseTexture9* g_shadowMap;
-IDirect3DPixelShader9 *g_movingShader, *g_maskShader, *g_sunShader, *g_leftShader, *g_moversShader, *g_occlusion, *g_blur, *g_wayShader, *g_offShader, *g_onShader, *g_foundShader, *g_belowShader, *g_groundShader, *g_earlyShader, *g_farShader;
+IDirect3DPixelShader9 *g_movingShader, *g_maskShader, *g_sunShader, *g_leftShader, *g_moversShader, *g_occlusion, *g_blur, *g_wayShader, *g_offShader, *g_onShader, *g_foundShader, *g_hidShader, *g_belowShader, *g_groundShader, *g_earlyShader, *g_farShader;
 UINT g_w, g_h; // of the scene
 IDirect3DBaseTexture9 *g_bloom, *g_grading;
 float g_curve[5][4]; // c3 to c7
@@ -257,10 +257,12 @@ static void cover(IDirect3DDevice9* dev) { // which ground can still be seen
         maps[3][i] = g_maps[i].top;
     }
     const bool shaded = g_mapCount && g_shadowMap && motion::shadowMarks();
+    D3DSURFACE_DESC map = {};
+    if (shaded) motion::shadowMarks()->GetLevelDesc(0, &map);
     const float rest[4] = {g_view[0], g_view[1], 1 / g_mapHeight, g_mapBias};
     memcpy(maps[3] + 4, rest, sizeof rest);
     frame::pass(dev, s.left.surface, g_leftShader, {g_depth, g_early, s.picture.texture, shaded ? g_shadowMap : nullptr, shaded ? motion::shadowMarks() : nullptr},
-                {s.tint[0], s.tint[1], s.tint[2], 0, g_toLast[12], g_toLast[13], 1.f / d.Width, 1.f / d.Height}, true, nullptr, 1 << 2, maps, 4);
+                {s.tint[0], s.tint[1], s.tint[2], shaded ? 1.f / map.Width : 0, g_toLast[12], g_toLast[13], 1.f / d.Width, 1.f / d.Height}, true, nullptr, 1 << 2, maps, 4);
     if (fit(dev, g_far, (w + 1) / 2, (h + 1) / 2, D3DFMT_R32F) && shader(dev, g_farShader, kCopy)) frame::pass(dev, g_far.surface, g_farShader, {g_depth}, {}, true);
     else g_vectors = nullptr;
     D3DSURFACE_DESC e;
@@ -304,27 +306,21 @@ void composite(IDirect3DDevice9* dev, float nits) {
     cover(dev);
 }
 
-const Pictures* off(IDirect3DDevice9* dev, IDirect3DTexture9* screen, IDirect3DTexture9* bare, UINT w, UINT h) {
-    bool ok = shader(dev, g_offShader, kContactOff) && shader(dev, g_belowShader, kContactBelow) && shader(dev, g_foundShader, kContactFound) && shader(dev, g_onShader, kContactOn) && fit(dev, g_found, w, h, D3DFMT_A16B16G16R16F) && fit(dev, g_below, (w + 3) / 4, (h + 3) / 4, D3DFMT_A16B16G16R16F) && shader(dev, g_groundShader, kContactGround) && fit(dev, g_ground, w, h, D3DFMT_A16B16G16R16F);
-    for (frame::Picture* p : {&g_off[0], &g_off[1], &g_between}) ok = ok && fit(dev, *p, w, h, D3DFMT_A2R10G10B10);
+const Pictures* off(IDirect3DDevice9* dev, IDirect3DTexture9* screen, UINT w, UINT h) {
+    bool ok = shader(dev, g_offShader, kContactOff) && shader(dev, g_belowShader, kContactBelow) && shader(dev, g_foundShader, kContactFound) && shader(dev, g_hidShader, kContactHid) && shader(dev, g_onShader, kContactOn) && fit(dev, g_found, w, h, D3DFMT_A16B16G16R16F) && fit(dev, g_below, (w + 3) / 4, (h + 3) / 4, D3DFMT_A16B16G16R16F) && shader(dev, g_groundShader, kContactGround) && fit(dev, g_ground, w, h, D3DFMT_A16B16G16R16F);
+    for (frame::Picture* p : {&g_off, &g_between, &g_done}) ok = ok && fit(dev, *p, w, h, D3DFMT_A2R10G10B10);
     if (!ok) return nullptr;
     const Shading& s = g_shading[g_now];
-    const auto take = [&](frame::Picture& to, IDirect3DTexture9* from) {
-        float c[16] = {g_seen ? 1.f : 0.f, s.split ? 1.f : 0.f, 0, 0, 0, 0, 0, 0, 0, 0, s.whole ? 1.f : 0.f};
-        memcpy(c + 12, g_curve[0], sizeof g_curve[0]);
-        frame::pass(dev, to.surface, g_offShader, {from, bare, s.whole ? s.left.texture : nullptr, g_scene, s.split ? s.solid.texture : nullptr, s.shaded ? s.share.texture : nullptr, g_bloom, g_grading}, c, false, nullptr, 7 << 2 | 3 << 6, reinterpret_cast<const float(*)[16]>(g_curve[1]));
-    };
-    take(g_off[0], screen);
-    take(g_off[1], bare);
+    float c[16] = {g_seen ? 1.f : 0.f, s.split ? 1.f : 0.f, 0, 0, 0, 0, 0, 0, 0, 0, s.whole ? 1.f : 0.f};
+    memcpy(c + 12, g_curve[0], sizeof g_curve[0]);
+    frame::pass(dev, g_off.surface, g_offShader, {screen, s.whole ? s.left.texture : nullptr, g_scene, s.split ? s.solid.texture : nullptr, s.shaded ? s.share.texture : nullptr, nullptr, g_bloom, g_grading}, c, false, nullptr, 7 << 1 | 3 << 6, reinterpret_cast<const float(*)[16]>(g_curve[1]));
     static Pictures p;
-    p = {g_off[0].texture, g_off[1].texture, g_between.texture};
+    p = {g_off.texture, g_between.texture};
     return &p;
 }
 
-void on(IDirect3DDevice9* dev, IDirect3DTexture9* screen, IDirect3DTexture9* bare, IDirect3DTexture9* to) {
+IDirect3DTexture9* on(IDirect3DDevice9* dev) {
     const Shading &s = g_shading[g_now], &was = g_shading[1 - g_now];
-    IDirect3DSurface9* out = nullptr;
-    if (FAILED(to->GetSurfaceLevel(0, &out))) return;
     const bool both = s.split && was.split && s.whole && was.whole && g_vectors;
     float c[16] = {g_seen ? 1.f : 0.f, s.split ? 1.f : 0.f, float(g_alone), both ? 1.f : 0.f, 0, 0, 0, 0, g_w ? 1.f / g_w : 0, g_h ? 1.f / g_h : 0, s.whole ? 1.f : 0.f, was.whole ? 1.f : 0.f};
     memcpy(c + 12, g_curve[0], sizeof g_curve[0]);
@@ -335,19 +331,21 @@ void on(IDirect3DDevice9* dev, IDirect3DTexture9* screen, IDirect3DTexture9* bar
         IDirect3DSurface9* to;
         IDirect3DPixelShader9* shader;
         IDirect3DBaseTexture9* last;
-    } passes[] = {{g_below.surface, g_belowShader, g_early}, {g_ground.surface, g_groundShader, g_below.texture}, {g_found.surface, g_foundShader, g_ground.texture}, {out, g_onShader, g_found.texture}};
-    for (const auto& p : passes) {
-        const bool ground = p.to == g_ground.surface;
-        if (both || (p.to != g_below.surface && !ground)) frame::pass(dev, p.to, p.shader,
-                    {g_between.texture, ground ? s.early.texture : screen, ground ? was.early.texture : bare, s.left.texture, was.left.texture, g_way.texture, g_bloom, g_grading, s.split ? g_layer.texture : nullptr, s.split ? s.solid.texture : nullptr,
+    } passes[] = {{g_below.surface, g_belowShader, g_early}, {g_ground.surface, g_groundShader, g_below.texture}, {g_found.surface, g_foundShader, g_ground.texture}, {g_ground.surface, g_hidShader, g_found.texture}, {g_done.surface, g_onShader, both ? g_ground.texture : g_found.texture}};
+    const auto run = [&](const auto& p) {
+        const bool ground = p.shader == g_groundShader;
+        if (both || p.to == g_found.surface || p.shader == g_onShader) frame::pass(dev, p.to, p.shader,
+                    {g_between.texture, ground ? s.early.texture : nullptr, ground ? was.early.texture : nullptr, s.left.texture, was.left.texture, g_way.texture, g_bloom, g_grading, s.split ? g_layer.texture : nullptr, s.split ? s.solid.texture : nullptr,
                      both ? was.solid.texture : nullptr, both ? g_vectors : nullptr, both ? g_far.texture : nullptr, both && s.shaded ? s.share.texture : nullptr, both && was.shaded ? was.share.texture : nullptr,
                      p.last}, c, false, nullptr, 255 << 3 | 3 << 13 | (p.last == g_below.texture ? 1 << 15 : 0), more, 2);
-    }
-    frame::drop(out);
+    };
+    for (const auto& p : passes) run(p);
 #ifdef TP_RECORD
-    IDirect3DTexture9* const steps[] = {screen, bare, g_off[0].texture, g_off[1].texture, g_between.texture, to};
+    IDirect3DTexture9* const steps[] = {g_off.texture, g_between.texture, g_done.texture};
     memcpy(g_steps, steps, sizeof steps);
+    runVariants(dev, run, passes);
 #endif
+    return g_done.texture;
 }
 
 void next([[maybe_unused]] IDirect3DDevice9* dev) {
@@ -394,8 +392,8 @@ void release() {
         s.early.free();
         s.made = s.shaded = s.whole = s.split = false;
     }
-    for (frame::Picture* p : {&g_movers, &g_moving, &g_mask, &g_light, &g_layer, &g_raw, &g_way, &g_off[0], &g_off[1], &g_between, &g_far, &g_found, &g_below, &g_ground}) p->free();
-    for (auto* s : {&g_movingShader, &g_maskShader, &g_sunShader, &g_leftShader, &g_moversShader, &g_occlusion, &g_blur, &g_wayShader, &g_offShader, &g_onShader, &g_foundShader, &g_belowShader, &g_groundShader, &g_earlyShader, &g_farShader}) frame::drop(*s);
+    for (frame::Picture* p : {&g_movers, &g_moving, &g_mask, &g_light, &g_layer, &g_raw, &g_way, &g_off, &g_between, &g_done, &g_far, &g_found, &g_below, &g_ground}) p->free();
+    for (auto* s : {&g_movingShader, &g_maskShader, &g_sunShader, &g_leftShader, &g_moversShader, &g_occlusion, &g_blur, &g_wayShader, &g_offShader, &g_onShader, &g_foundShader, &g_hidShader, &g_belowShader, &g_groundShader, &g_earlyShader, &g_farShader}) frame::drop(*s);
 }
 
 } // namespace contact

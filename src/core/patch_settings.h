@@ -58,6 +58,13 @@ PatchSettings readPatchSettings(std::string_view iniText);
 // `iniText` with the values that differ between `was` and `now` replaced or added.
 std::string updatePatchSettings(std::string_view iniText, const PatchSettings& was, const PatchSettings& now);
 
+// [Patch] Version: the version that last set the game folder up, "0.7.0". "" up to 0.6, which wrote none.
+std::string patchVersion(std::string_view iniText);
+// "0.6" is older than "0.7.0"; "" is older than any.
+bool olderVersion(std::string_view a, std::string_view b);
+// This version's file, `fresh`, with every value of an older one's, also those it doesn't know. Not its version.
+std::string renewPatchIni(std::string_view old, std::string_view fresh);
+
 // Sets one key, keeping every other line. Names match without case, as Windows does.
 std::string setIniValue(std::string_view text, std::string_view section, std::string_view key, std::string_view value);
 

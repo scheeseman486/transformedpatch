@@ -1,9 +1,9 @@
-// The patch's loader. It loads every *.asi beside the game, and is used one of two ways:
+// The patch's loader. It loads every *.asi in TransformedPatch\ and beside the game, and is used one of two ways:
 // - As TransformedPatch\TransformedPatch.dll (the launcher's way): the launcher starts the game suspended and adds
 //   this file to the game's import list, in memory. Loaded that way, it first puts the exe's import directory back
 //   as it is on disk, and on Windows points the game's Direct3D 9 imports at the bundled DXVK. A game started
 //   without the launcher's step loads nothing of ours.
-// - As d3d9.dll beside the game (older installs): it chains to DXVK or the system Direct3D 9. Proton already
+// - As d3d9.dll beside the game (older installs, and the tests): it chains to DXVK or the system Direct3D 9. Proton already
 //   prefers a d3d9.dll in the game folder, so no launch options are needed there.
 #include <windows.h>
 #include <wchar.h>
@@ -109,21 +109,41 @@ bool listedByLauncher(HINSTANCE self) {
     return _wcsicmp(name ? name + 1 : path, L"d3d9.dll") != 0;
 }
 
+// Every *.asi in TransformedPatch\ and beside the game, in the order of their names, as when all were beside the game.
+// The patch's own win: an older copy of one left beside the game stays out.
 void loadPlugins() {
-    wchar_t dir[MAX_PATH * 2], pat[MAX_PATH * 2];
+    constexpr const wchar_t* kFrom[] = {L"TransformedPatch\\", L""};
+    struct Plugin {
+        const wchar_t* from;
+        wchar_t name[MAX_PATH];
+    };
+    static Plugin all[64];
+    int n = 0;
+    wchar_t dir[MAX_PATH * 2], file[MAX_PATH * 3];
     gameFolder(dir);
-    wcscpy(pat, dir);
-    wcscat(pat, L"*.asi");
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pat, &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
-    do {
-        wchar_t file[MAX_PATH * 2];
+    for (const wchar_t* from : kFrom) {
         wcscpy(file, dir);
-        wcscat(file, fd.cFileName);
+        wcscat(file, from);
+        wcscat(file, L"*.asi");
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(file, &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            int at = 0;
+            while (at < n && _wcsicmp(all[at].name, fd.cFileName) < 0) at++;
+            if (n == 64 || (at < n && !_wcsicmp(all[at].name, fd.cFileName))) continue;
+            for (int i = n++; i > at; i--) all[i] = all[i - 1];
+            all[at].from = from;
+            wcscpy(all[at].name, fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    for (int i = 0; i < n; i++) {
+        wcscpy(file, dir);
+        wcscat(file, all[i].from);
+        wcscat(file, all[i].name);
         LoadLibraryW(file);
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
+    }
 }
 
 } // namespace

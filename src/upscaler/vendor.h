@@ -4,7 +4,7 @@
 #include "vk.h"
 
 struct Pictures { // all but `result` ready for reading, `result` for writing (in the general layout)
-    const vk::Image *colour, *depth, *motion, *exposure, *result, *screen, *between, *was, *bare;
+    const vk::Image *colour, *depth, *motion, *exposure, *result, *screen, *between, *was;
 };
 
 struct Vendor {

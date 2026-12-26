@@ -19,7 +19,7 @@ namespace tl::racers {
 extern const DownloadSpec kMikuModel, kMikuVoice;
 
 struct MikuFile {
-    std::wstring path;  // under Data\, lower case
+    std::wstring path;  // in the patch's Data folder, lower case
     std::wstring from;  // the staged file
 };
 
@@ -29,7 +29,7 @@ std::string convertMiku(const std::wstring& gameDir, const std::wstring& model, 
                         const std::wstring& staging, std::vector<MikuFile>& files,
                         const std::function<bool(float)>& step);
 
-// Files that tell she's installed, under Data\.
+// Files that tell she's installed, in the patch's Data folder.
 std::vector<std::wstring> mikuInstalledFiles();
 
 // The parts, for the tests.

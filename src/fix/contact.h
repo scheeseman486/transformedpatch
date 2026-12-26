@@ -34,11 +34,11 @@ IDirect3DSurface9* layer();
 void composite(IDirect3DDevice9* dev, float nits);
 
 struct Pictures { // what the generator gets, and where its picture goes
-    IDirect3DTexture9 *screen, *bare, *between;
+    IDirect3DTexture9 *screen, *between;
 };
-// Once a frame. The two finished pictures without it, or null.
-const Pictures* off(IDirect3DDevice9* dev, IDirect3DTexture9* screen, IDirect3DTexture9* bare, UINT w, UINT h);
-void on(IDirect3DDevice9* dev, IDirect3DTexture9* screen, IDirect3DTexture9* bare, IDirect3DTexture9* to); // the generated one, with it, into `to`
+// Once a frame. `screen`: the finished picture, but for the interface. Gives it without all that, or null.
+const Pictures* off(IDirect3DDevice9* dev, IDirect3DTexture9* screen, UINT w, UINT h);
+IDirect3DTexture9* on(IDirect3DDevice9* dev); // the generated one, with it. Null: it can't
 
 void next(IDirect3DDevice9* dev); // the frame is over
 

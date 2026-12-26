@@ -22,4 +22,8 @@ DisplayMode desktopMode(int* refreshHz = nullptr);
 // device), so the UI runs this on its worker thread.
 std::vector<Adapter> enumerateAdapters();
 
+// The name of every graphics card, also one no screen is connected to: a laptop's Nvidia chip, which D3D9's list
+// above leaves out on Windows. For a worker thread too.
+std::vector<std::string> graphicsCards();
+
 } // namespace tl

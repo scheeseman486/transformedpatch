@@ -1,6 +1,7 @@
 #include "ui/app.h"
 
-#include "app/fix_install.h"
+#include "app/dlss_download.h"
+#include "app/setup.h"
 #include "core/players.h"
 #include "launch/game_launcher.h"
 #include "platform/controllers.h"
@@ -17,6 +18,7 @@
 #include "ui/widgets.h"
 #include "ui/worker.h"
 
+#include <functional>
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_impl_sdlrenderer3.h>
@@ -63,10 +65,14 @@ struct PageSpec {
     PadFamily family = PadFamily::Xbox;
     bool demo = false;
     bool rtx = false;
+    bool laptop = false;                                 // "laptop": the Nvidia card has no screen
+    bool noDlss = false;                                 // "nodlss": Nvidia's file isn't there
+    RacersView::Stage dlss = RacersView::Stage::None;    // "dlssrun", "dlssdone", "dlssfail"
     bool online = false;                                 // "online": patched online play on
     bool licences = false;
     bool launchMenu = false;                             // "launchmenu": open beside LAUNCH
     bool noFix = false;                                  // "nofix": the patch couldn't be installed
+    bool updated = false;                                // "updated": this start updated another version
     bool counting = false;
     bool listening = false;
     int player = 0;
@@ -89,6 +95,7 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "mods") ps.page = Page::Mods;
         else if (t == "launchmenu") ps.launchMenu = true;
         else if (t == "nofix") ps.noFix = true;
+        else if (t == "updated") ps.updated = true;
         else if (t == "controls") ps.page = Page::Controls;
         else if (t == "settings") ps.page = Page::Settings;
         else if (t == "bindings") ps.page = Page::Bindings;
@@ -101,6 +108,11 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "nintendosteam") ps.family = PadFamily::NintendoSteam;
         else if (t == "demo") ps.demo = true;
         else if (t == "rtx") ps.rtx = true;
+        else if (t == "laptop") ps.laptop = true;
+        else if (t == "nodlss") ps.noDlss = true;
+        else if (t == "dlssrun") { ps.page = Page::Display; ps.dlss = RacersView::Stage::Running; }
+        else if (t == "dlssdone") { ps.page = Page::Display; ps.dlss = RacersView::Stage::Done; }
+        else if (t == "dlssfail") { ps.page = Page::Display; ps.dlss = RacersView::Stage::Failed; }
         else if (t == "online") ps.online = true;
         else if (t == "countdown") ps.counting = true;
         else if (t == "listening") ps.listening = true;
@@ -199,7 +211,7 @@ private:
     void launch(bool unpatched);
     int screenshot();
     // The Avatar and Mii racers (docs/PLAN.md §6, Racers).
-    void refreshRacers(bool repair = false);
+    void refreshRacers();
     void switchRacers(racers::Who who, bool on);
     void refreshOnlineCode();
     void refreshUpscalers();
@@ -214,6 +226,8 @@ private:
     Id racersRow(racers::Who who) const {
         return makeId(who != racers::Who::Miku ? "racers" : st_.miku.fromFiles && !st_.miku.installed ? "mikufiles" : "miku");
     }
+    void startDlss();
+    void startJob(RacersView& view, const char* name, Id row, std::function<std::string(racers::ImportProgress&)> run);
     void finishImport();
     static void SDLCALL imageChosen(void* self, const char* const* files, int filter);
     static void SDLCALL mikuFileChosen(void* self, const char* const* files, int filter);
@@ -261,10 +275,12 @@ private:
     bool screenshot_ = false;
     Id pageFocus_[static_cast<int>(Page::Count)] = {};
     Uint64 lastFrame_ = 0;
-    // The racer import or download, on a thread of its own so the worker stays free for controller scans.
+    // The racer import, or a download, on a thread of its own so the worker stays free for controller scans.
     struct ImportJob {
-        racers::Who who = racers::Who::AvatarMii;
-        std::wstring gameDir, file, audio;
+        RacersView* view = nullptr;
+        const char* name = "";  // in the log
+        Id row{};               // the control it came from
+        std::function<std::string(racers::ImportProgress&)> run;
         racers::ImportProgress progress;
         std::string result;
     };
@@ -354,9 +370,11 @@ void App::startBackgroundWork() {
     const DisplayMode desktop = st_.desktop;
     worker_.post([this, desktop] {
         std::vector<Adapter> adapters = enumerateAdapters();
-        log::write("%u adapter(s)", static_cast<unsigned>(adapters.size()));
-        worker_.toMain([this, desktop, adapters = std::move(adapters)]() mutable {
+        std::vector<std::string> cards = graphicsCards();
+        log::write("%u adapter(s), %u graphics card(s)", static_cast<unsigned>(adapters.size()), static_cast<unsigned>(cards.size()));
+        worker_.toMain([this, desktop, adapters = std::move(adapters), cards = std::move(cards)]() mutable {
             st_.adapters = std::move(adapters);
+            st_.cards = std::move(cards);
             st_.adaptersReady = true;
             refineWithAdapters(prof_, desktop, st_.adapters);
             redraw_ = 2;
@@ -364,7 +382,7 @@ void App::startBackgroundWork() {
     });
     requestScan(0);
     installFix();
-    refreshRacers(true);
+    refreshRacers();
     refreshUpscalers();
 }
 
@@ -384,21 +402,23 @@ void App::refreshUpscalers() {
     }
 }
 
-// The patch is always there, and its loader and files follow the exe's copy (as the grid plugin
-// does), so they never drift apart.
+// The patch is always there, and its files follow the exe's copies, so they never drift apart. The
+// first start after an update also sorts out what the older version left (app/setup.h).
 void App::installFix() {
     if (!st_.gameFound)
         return;
     const std::wstring dir = prof_.paths.gameDir;
     st_.fix.busy = true;
     worker_.post([this, dir] {
-        const std::string error = fix::installFix(dir);
-        worker_.toMain([this, error] {
-            if (!error.empty())
-                log::write("fix: %s", error.c_str());
+        const SetupResult r = setUpFolder(dir);
+        worker_.toMain([this, r] {
+            if (!r.error.empty())
+                log::write("setup: %s", r.error.c_str());
             st_.fix.busy = false;
-            st_.fix.error = error;
+            st_.fix.error = r.error;
+            st_.fix.updated = r.updated;
             adoptPatch(prof_);
+            refreshUpscalers();
             redraw_ = std::max(redraw_, 1);
             if (launchWaiting_ && !scanBusy_ && !scanDue_) {
                 launchWaiting_ = false;
@@ -408,17 +428,11 @@ void App::installFix() {
     });
 }
 
-void App::refreshRacers(bool repair) {
+void App::refreshRacers() {
     const std::wstring dir = prof_.paths.gameDir;
-    worker_.post([this, dir, repair] {
+    worker_.post([this, dir] {
         const racers::RacerStatus s[2] = {racers::racerStatus(dir, racers::Who::AvatarMii),
                                           racers::racerStatus(dir, racers::Who::Miku)};
-        // While they're on, the grid plugin must be there and current: an older or deleted
-        // one leaves the character select broken.
-        for (int i = 0; i < 2 && repair; ++i)
-            if (s[i].installed && s[i].enabled)
-                if (const std::string e = racers::setRacersEnabled(dir, static_cast<racers::Who>(i), true); !e.empty())
-                    log::write("racers: grid plugin: %s", e.c_str());
         worker_.toMain([this, a = s[0], b = s[1]] {
             for (int i = 0; i < 2; ++i) {
                 RacersView& r = view(static_cast<racers::Who>(i));
@@ -546,34 +560,48 @@ void SDLCALL App::mikuFileChosen(void* self, const char* const* files, int) {
 }
 
 void App::startImport(racers::Who who, const std::wstring& file, const std::wstring& audio) {
-    RacersView& r = view(who);
+    const std::wstring dir = prof_.paths.gameDir;
+    if (who == racers::Who::Miku) {
+        log::write("miku: installing from %s", file.empty() ? "GameBanana" : (win::u8(file) + " and " + win::u8(audio)).c_str());
+        st_.miku.downloading = file.empty();
+        startJob(st_.miku, "miku", racersRow(who),
+                 [dir, file, audio](racers::ImportProgress& p) { return racers::installMiku(dir, p, file, audio); });
+    } else {
+        log::write("racers: import from %s", win::u8(file).c_str());
+        st_.racers.downloading = false;
+        startJob(st_.racers, "racers", racersRow(who), [dir, file](racers::ImportProgress& p) { return racers::importRacers(dir, file, p); });
+    }
+}
+
+void App::startDlss() {
+    log::write("dlss: downloading");
+    st_.dlss.downloading = true;
+    startJob(st_.dlss, "dlss", makeId("dlssget"),
+             [dir = prof_.paths.upscalersDir()](racers::ImportProgress& p) { return installDlss(dir, p); });
+}
+
+void App::startJob(RacersView& r, const char* name, Id row, std::function<std::string(racers::ImportProgress&)> run) {
     import_ = std::make_unique<ImportJob>();
-    import_->who = who;
-    import_->gameDir = prof_.paths.gameDir;
-    import_->file = file;
-    import_->audio = audio;
+    import_->view = &r;
+    import_->name = name;
+    import_->row = row;
+    import_->run = std::move(run);
+    import_->progress.downloading = r.downloading;
     r.stage = RacersView::Stage::Running;
     r.progress = 0;
-    r.downloading = who == racers::Who::Miku && file.empty();
     r.error.clear();
-    import_->progress.downloading = r.downloading;
-    if (who == racers::Who::Miku)
-        log::write("miku: installing from %s", file.empty() ? "GameBanana" : (win::u8(file) + " and " + win::u8(audio)).c_str());
-    else
-        log::write("racers: import from %s", win::u8(file).c_str());
-    importThread_ = SDL_CreateThread(&App::importMain, "racers", this);
+    importThread_ = SDL_CreateThread(&App::importMain, name, this);
     if (!importThread_) {
         import_.reset();
         r.stage = RacersView::Stage::Failed;
-        r.message = "The import couldn't start.";
+        r.message = "It couldn't start.";
     }
 }
 
 int SDLCALL App::importMain(void* self) {
     auto* app = static_cast<App*>(self);
     ImportJob& job = *app->import_;
-    job.result = job.who == racers::Who::Miku ? racers::installMiku(job.gameDir, job.progress, job.file, job.audio)
-                                              : racers::importRacers(job.gameDir, job.file, job.progress);
+    job.result = job.run(job.progress);
     app->worker_.toMain([app] { app->finishImport(); });
     return 0;
 }
@@ -582,9 +610,9 @@ void App::finishImport() {
     SDL_WaitThread(importThread_, nullptr);
     importThread_ = nullptr;
     const std::string result = import_->result;
-    const racers::Who who = import_->who;
-    const char* name = who == racers::Who::Miku ? "miku" : "racers";
-    RacersView& r = view(who);
+    const char* name = import_->name;
+    const Id row = import_->row;
+    RacersView& r = *import_->view;
     import_.reset();
     if (result.empty()) {
         log::write("%s: installed", name);
@@ -595,13 +623,16 @@ void App::finishImport() {
     } else if (result == racers::kCancelled) {
         log::write("%s: cancelled", name);
         r.stage = RacersView::Stage::None;
-        ui_.setFocus(racersRow(who));
+        ui_.setFocus(row);
     } else {
         log::write("%s: failed: %s", name, result.c_str());
         r.stage = RacersView::Stage::Failed;
         r.message = result;
     }
-    refreshRacers();
+    if (&r == &st_.dlss)
+        refreshUpscalers();
+    else
+        refreshRacers();
     if (quitAfterImport_)
         running_ = false;
     redraw_ = 2;
@@ -1174,7 +1205,7 @@ void App::frame() {
 
     const Page pageAtStart = st_.page;
     const Id focusAtStart = ui_.focus();
-    const bool popoverAtStart = st_.racersPopover(), mikuAtStart = st_.miku.popover();
+    const bool popoverAtStart = st_.installPopover(), mikuAtStart = st_.miku.popover(), dlssAtStart = st_.dlss.popover();
     const bool menuAtStart = st_.launchMenu;
 
     // The system file prompt is up: the launcher behind it takes no input.
@@ -1186,18 +1217,18 @@ void App::frame() {
     }
 
     // Page shortcuts that apply everywhere.
-    const bool modal = st_.licencesOpen || st_.racersPopover() || st_.launchMenu;
+    const bool modal = st_.licencesOpen || st_.installPopover() || st_.launchMenu;
     if (!modal && (in_.pagePrev || in_.pageNext) &&
         std::find(std::begin(kTabPages), std::end(kTabPages), st_.page) != std::end(kTabPages)) {
         const int n = static_cast<int>(std::size(kTabPages));
         const int i = static_cast<int>(std::find(std::begin(kTabPages), std::end(kTabPages), st_.page) - std::begin(kTabPages));
         st_.page = kTabPages[(i + (in_.pageNext ? 1 : n - 1)) % n];
     }
-    if (in_.launch && !modal && !st_.racersImporting())
+    if (in_.launch && !modal && !st_.installing())
         st_.requestLaunch = true;
     // Leaving their page dismisses these.
     if (st_.page != Page::Main) {
-        st_.banner = st_.launchMenu = false;
+        st_.banner = st_.launchMenu = st_.fix.updated = false;
         st_.error.clear();
     }
 
@@ -1212,11 +1243,23 @@ void App::frame() {
     glyphImages_.beginFrame(v_.s);
     Painter painter(ImGui::GetBackgroundDrawList(), v_.s, &glyphImages_);
     if (import_) {
-        RacersView& r = view(import_->who);
+        RacersView& r = *import_->view;
         r.progress = import_->progress.done.load();
         r.downloading = import_->progress.downloading.load();
     }
-    if (st_.racersPopover()) {
+    if (st_.dlss.popover()) {
+        // The Display page underneath is inert.
+        Ui inert;
+        inert.beginFrame(FrameInput{}, InputMode::Mouse);
+        Ctx under{inert, painter, v_, st_, art_};
+        drawDisplay(under);
+        st_.page = Page::Display;
+        st_.requestDlss = false;
+        st_.requestOpenFolder = 0;
+        ui_.beginFrame(in_, mode_);
+        Ctx c{ui_, painter, v_, st_, art_};
+        drawDlssInstall(c);
+    } else if (st_.installPopover()) {
         // The Mods page underneath is inert.
         Ui inert;
         inert.beginFrame(FrameInput{}, InputMode::Mouse);
@@ -1273,9 +1316,10 @@ void App::frame() {
     if (st_.page == Page::Display && pageAtStart != Page::Display)
         refreshUpscalers();
 
-    // Closing the racer popover gives focus back to the row it came from.
-    if (popoverAtStart && !st_.racersPopover()) {
-        ui_.setFocus(racersRow(mikuAtStart ? racers::Who::Miku : racers::Who::AvatarMii));
+    // Closing the popover gives focus back to the row it came from. Installed, DLSS's own row is gone.
+    if (popoverAtStart && !st_.installPopover()) {
+        ui_.setFocus(dlssAtStart ? makeId(st_.upscalers.dlss ? "Anti-aliasing" : "dlssget")
+                                 : racersRow(mikuAtStart ? racers::Who::Miku : racers::Who::AvatarMii));
         redraw_ = std::max(redraw_, 2);
     }
 
@@ -1339,8 +1383,6 @@ void App::launch(bool unpatched) {
     req.unpatched = unpatched;
     st_.error.clear();
     req.controllersXml = controllersXmlFor(st_.pads, prof_);
-    for (const racers::Who who : {racers::Who::AvatarMii, racers::Who::Miku})
-        req.racersOn = req.racersOn || racers::racerStatus(prof_.paths.gameDir, who).enabled;
     const auto players = static_cast<unsigned>(
         std::count_if(st_.pads.begin(), st_.pads.end(), [](const PadView& p) { return p.device >= 0; }));
     if (players == 0 && prof_.prefs.keyboardFallback)
@@ -1403,18 +1445,25 @@ void App::applyRequests() {
     }
     if (st_.requestImport) {
         st_.requestImport = false;
-        if (!st_.racersImporting() && !st_.racersPopover() && !st_.racersBusy())
+        if (!st_.installing() && !st_.installPopover() && !st_.racersBusy())
             lookForImage();
     }
     if (st_.requestMiku || st_.requestMikuFiles) {
         const bool files = st_.requestMikuFiles;
         st_.requestMiku = st_.requestMikuFiles = false;
-        if (!st_.racersImporting() && !st_.racersPopover() && !st_.racersBusy() && !st_.fix.busy) {
+        if (!st_.installing() && !st_.installPopover() && !st_.racersBusy() && !st_.fix.busy) {
             st_.miku.fromFiles = files;
             if (files)
                 st_.miku.stage = RacersView::Stage::Files;
             else
                 startImport(racers::Who::Miku);
+            redraw_ = std::max(redraw_, 2);
+        }
+    }
+    if (st_.requestDlss) {
+        st_.requestDlss = false;
+        if (!st_.installing() && !st_.installPopover() && !st_.fix.busy) {
+            startDlss();
             redraw_ = std::max(redraw_, 2);
         }
     }
@@ -1442,7 +1491,7 @@ void App::applyRequests() {
         st_.requestCancelImport = false;
         if (import_) {
             import_->progress.cancel = true;
-            view(import_->who).stage = RacersView::Stage::Cancelling;
+            import_->view->stage = RacersView::Stage::Cancelling;
         }
     }
     if (st_.requestRacers >= 0) {
@@ -1457,7 +1506,7 @@ void App::applyRequests() {
         const bool unpatched = st_.requestUnpatched;
         st_.requestLaunch = st_.requestUnpatched = false;
         // Never while the game folder is changing.
-        if (!st_.racersImporting() && !st_.racersPopover())
+        if (!st_.installing() && !st_.installPopover())
             launch(unpatched);
     }
     if (st_.requestQuit) {
@@ -1465,7 +1514,7 @@ void App::applyRequests() {
         if (importThread_) {
             // Closing cancels the import, which puts everything back first.
             import_->progress.cancel = true;
-            view(import_->who).stage = RacersView::Stage::Cancelling;
+            import_->view->stage = RacersView::Stage::Cancelling;
             quitAfterImport_ = true;
             redraw_ = 2;
         } else {
@@ -1510,7 +1559,19 @@ int App::screenshot() {
     if (ps.rtx)
         for (Adapter& a : st_.adapters)
             a.name = "NVIDIA GeForce RTX 3090";
+    if (ps.laptop) {
+        for (Adapter& a : st_.adapters)
+            a.name = "Intel(R) Iris(R) Xe Graphics";
+        st_.cards = {"Intel(R) Iris(R) Xe Graphics", "NVIDIA GeForce RTX 4060 Laptop GPU"};
+    }
     refreshUpscalers();
+    if (ps.noDlss || (ps.dlss != RacersView::Stage::None && ps.dlss != RacersView::Stage::Done)) {
+        st_.upscalers.dlss = false;
+        st_.upscalers.dlssVersion.clear();
+    }
+    st_.dlss.stage = ps.dlss;
+    st_.dlss.progress = 0.37f;
+    st_.dlss.message = "The download broke off.";
     mode_ = ps.mode;
     st_.glyphs = ps.family;
     if (ps.demo) {
@@ -1528,6 +1589,7 @@ int App::screenshot() {
     st_.launchMenu = ps.launchMenu;
     if (ps.noFix)
         st_.fix.error = "The game folder can't be written to.";
+    st_.fix.updated = ps.updated;
     if (ps.counting) {
         st_.counting = true;
         st_.countdownProgress = 1.0f / 3;
@@ -1646,6 +1708,7 @@ int App::run() {
     }
     if (!launched_) {
         log::write("closed without launching");
+        worker_.stop();  // it may be writing TransformedFix.ini
         if (prof_.settingsDirty || prof_.prefsDirty || prof_.patchDirty || prof_.firstRun)
             saveProfile(prof_);
     }

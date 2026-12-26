@@ -18,6 +18,7 @@ void drawBindings(Ctx& c);
 void drawLicences(Ctx& c);
 // The racer import's progress and result, over the Mods page.
 void drawRacerImport(Ctx& c);
+void drawDlssInstall(Ctx& c);
 
 const char* languageName(int language);
 

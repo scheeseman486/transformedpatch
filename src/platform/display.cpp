@@ -3,6 +3,7 @@
 #include "platform/win.h"
 
 #include <d3d9.h>
+#include <dxgi.h>
 
 #include <algorithm>
 
@@ -21,16 +22,42 @@ DisplayMode desktopMode(int* refreshHz) {
     return {GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
 }
 
-std::vector<Adapter> enumerateAdapters() {
-    std::vector<Adapter> out;
-    // Loaded by hand, so Launcher.exe doesn't import d3d9.dll at start-up, and from the system
-    // folder: the d3d9.dll beside the game is the patch's loader, which brings the game's plugins.
+// Loaded by hand, so Launcher.exe doesn't import it at start-up, and from the system folder: a d3d9.dll beside
+// the game may be a mod's loader, which would bring the game's plugins here.
+static HMODULE systemLibrary(const wchar_t* name) {
     wchar_t path[MAX_PATH + 16];
     const UINT n = GetSystemDirectoryW(path, MAX_PATH);
     if (n == 0 || n >= MAX_PATH)
+        return nullptr;
+    wcscpy(path + n, name);
+    return LoadLibraryW(path);
+}
+
+std::vector<std::string> graphicsCards() {
+    std::vector<std::string> out;
+    HMODULE lib = systemLibrary(L"\\dxgi.dll");
+    if (!lib)
         return out;
-    wcscpy(path + n, L"\\d3d9.dll");
-    HMODULE lib = LoadLibraryW(path);
+    using CreateFn = HRESULT(WINAPI*)(REFIID, void**);
+    const auto create = reinterpret_cast<CreateFn>(reinterpret_cast<void*>(GetProcAddress(lib, "CreateDXGIFactory1")));
+    IDXGIFactory1* factory = nullptr;
+    if (create && SUCCEEDED(create(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(&factory)))) {
+        IDXGIAdapter1* a = nullptr;
+        for (UINT i = 0; SUCCEEDED(factory->EnumAdapters1(i, &a)); ++i) {
+            DXGI_ADAPTER_DESC1 d{};
+            if (SUCCEEDED(a->GetDesc1(&d)))
+                out.push_back(win::u8(d.Description));
+            a->Release();
+        }
+        factory->Release();
+    }
+    FreeLibrary(lib);
+    return out;
+}
+
+std::vector<Adapter> enumerateAdapters() {
+    std::vector<Adapter> out;
+    HMODULE lib = systemLibrary(L"\\d3d9.dll");
     if (!lib)
         return out;
     using CreateFn = IDirect3D9*(WINAPI*)(UINT);

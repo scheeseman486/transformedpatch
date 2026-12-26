@@ -26,13 +26,19 @@ function(tl_embed_assets out)
   list(APPEND args --asset gridext.asi "$<TARGET_FILE:gridext>")
   list(APPEND deps gridext)
   # Transformed Fix, as the launcher installs it beside the game (src/app/fix_install.cpp).
-  # DXVK isn't among them: the release zips bring it, and users may supply their own.
+  # DXVK, FSR and DLSS aren't among them: the release zip brings the first two, the launcher downloads DLSS on request,
+  # and users may supply their own.
   set(fa "${CMAKE_SOURCE_DIR}/assets/fix")
   list(APPEND args --asset fix/d3d9.dll "$<TARGET_FILE:fix_loader>"
                    --asset fix/TransformedFix.asi "$<TARGET_FILE:fix>"
                    --asset fix/TransformedFix.ini "${fa}/TransformedFix.ini"
                    --asset fix/TransformedFix.txt "${fa}/TransformedFix.txt")
   list(APPEND deps fix_loader fix "${fa}/TransformedFix.ini" "${fa}/TransformedFix.txt")
+  # The helper that runs FSR and DLSS, if this build has it (cmake/upscaler.cmake).
+  if(TL_UPSCALER_SDKS)
+    list(APPEND args --asset fix/TransformedUpscaler.exe "${tl_upscaler}")
+    list(APPEND deps upscaler "${tl_upscaler}")
+  endif()
 
   list(APPEND args --license "Transformed Patch" "${CMAKE_SOURCE_DIR}/LICENSE")
   list(APPEND deps "${CMAKE_SOURCE_DIR}/LICENSE")

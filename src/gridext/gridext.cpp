@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <map>
 #include "../fix/block_online.h"
+#include "../fix/data_folder.h"
 #include <string>
 #include <vector>
 #include "miku.h"

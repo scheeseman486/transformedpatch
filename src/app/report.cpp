@@ -99,6 +99,8 @@ std::string diagnosticsReport(const Profile& profile) {
     }
     if (adapters.empty())
         t.line("No D3D9 adapters.");
+    for (const std::string& card : graphicsCards())
+        t.line("Graphics card: %s", card.c_str());
 
     const GameSettings& s = profile.settings;
     t.blank();

@@ -1,4 +1,5 @@
 #include "upscale.h"
+#include "overlay.h"
 #ifdef TP_UPSCALERS
 
 #include "motion.h"
@@ -195,7 +196,7 @@ bool start(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Outp
         if (!r) r = l.d.make(l.pictures[p.slot], p.format, up ? toW : w, up ? toH : h, p.usage, vk::Share::Export, &handles[p.slot]);
         s.pictures[p.slot] = {0, uint32_t(p.format), up ? toW : w, up ? toH : h, p.usage};
     }
-    for (helper::Slot i : {helper::Screen, helper::Bare, helper::Between}) {
+    for (helper::Slot i : {helper::Screen, helper::Between}) {
         if (g_wantBetween == Method::None) break;
         const VkFormat f = VK_FORMAT_A2B10G10R10_UNORM_PACK32; // contact.cpp's
         const VkImageUsageFlags u = kUse | VK_IMAGE_USAGE_STORAGE_BIT;
@@ -348,7 +349,7 @@ bool send(IDirect3DDevice9* dev, Link& l, helper::Job j, std::initializer_list<P
     constexpr auto kFrom = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, kTo = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, kShared = VK_IMAGE_LAYOUT_GENERAL;
     constexpr uint32_t kThem = VK_QUEUE_FAMILY_EXTERNAL;
     const auto move = [&](VkCommandBuffer c, VkImage from, VkImage to, helper::Slot slot) {
-        const bool screen = slot == helper::Screen || slot == helper::Bare || slot == helper::Between;
+        const bool screen = slot == helper::Screen || slot == helper::Between;
         const bool up = screen || slot == helper::Result;
         const uint32_t w = up ? j.toW : j.w, h = up ? j.toH : j.h;
         if (!screen) return copy(l.d, c, from, to, w, h);
@@ -634,15 +635,14 @@ bool generate(IDirect3DDevice9* dev, IDirect3DTexture9* finished, IDirect3DTextu
     j.toW = g_link->s->toW;
     j.toH = g_link->s->toH;
     j.reset = j.reset || !followed;
-    const contact::Pictures* const p = contact::off(dev, finished, bare, j.toW, j.toH);
+    const contact::Pictures* const p = contact::off(dev, bare, j.toW, j.toH);
     if (!p) return false;
     if (!g_link->s->upscales) { // the upscaler's job would have brought these
         j.jitterX = j.jitterY = 0;
-        g_between = send(dev, *g_link, j, {{p->screen, helper::Screen}, {p->bare, helper::Bare}, {g_sceneMotion, helper::Motion}, {wantsDepth() ? g_depth.texture : nullptr, helper::Depth}, {wantsWas() ? g_was.texture : nullptr, helper::Was}}, {p->between, helper::Between});
-    } else g_between = send(dev, *g_link, j, {{p->screen, helper::Screen}, {p->bare, helper::Bare}}, {p->between, helper::Between});
+        g_between = send(dev, *g_link, j, {{p->screen, helper::Screen}, {g_sceneMotion, helper::Motion}, {wantsDepth() ? g_depth.texture : nullptr, helper::Depth}, {wantsWas() ? g_was.texture : nullptr, helper::Was}}, {p->between, helper::Between});
+    } else g_between = send(dev, *g_link, j, {{p->screen, helper::Screen}}, {p->between, helper::Between});
     if (!g_between || j.reset) return false; // the first after a cut only shows the helper where things are
-    contact::on(dev, finished, bare, to);
-    return true;
+    return overlay::put(dev, contact::on(dev), finished, bare, to);
 }
 } // namespace
 

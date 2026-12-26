@@ -5,6 +5,7 @@
 #include "contact.h"
 #include "hdr.h"
 #include "motion.h"
+#include "overlay.h"
 #include "temporal.h"
 #include "shaders.h"
 #include "slots.h"
@@ -208,7 +209,7 @@ void Picture::free() {
 }
 
 void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* shader, std::initializer_list<IDirect3DBaseTexture9*> from,
-          const float (&c)[16], bool inScene, const RECT* part, DWORD smooth, const float (*more)[16], UINT blocks, IDirect3DSurface9* depth) {
+          const float (&c)[16], bool inScene, const RECT* part, DWORD smooth, const float (*more)[16], UINT blocks, IDirect3DSurface9* depth, DWORD channels) {
     if (!g_saved) return;
     motion::putAway(dev); // or it would be put back as if it were the game's
     IDirect3DSurface9 *rt[4] = {}, *ds = nullptr;
@@ -224,7 +225,7 @@ void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* s
     dev->SetDepthStencilSurface(depth);
     const struct { D3DRENDERSTATETYPE s; DWORD v; } rs[] = {
         {D3DRS_ZENABLE, depth != nullptr}, {D3DRS_ZWRITEENABLE, depth != nullptr}, {D3DRS_ZFUNC, D3DCMP_ALWAYS}, {D3DRS_ALPHABLENDENABLE, 0}, {D3DRS_ALPHATESTENABLE, 0}, {D3DRS_STENCILENABLE, 0},
-        {D3DRS_SCISSORTESTENABLE, 0}, {D3DRS_CULLMODE, D3DCULL_NONE}, {D3DRS_COLORWRITEENABLE, depth ? 0u : 15u},
+        {D3DRS_SCISSORTESTENABLE, 0}, {D3DRS_CULLMODE, D3DCULL_NONE}, {D3DRS_COLORWRITEENABLE, depth ? 0u : channels},
         {D3DRS_SRGBWRITEENABLE, 0}, {D3DRS_FILLMODE, D3DFILL_SOLID}, {D3DRS_CLIPPLANEENABLE, 0}};
     for (auto& r : rs) dev->SetRenderState(r.s, r.v);
     const struct { D3DSAMPLERSTATETYPE s; DWORD v; } ss[] = {
@@ -434,6 +435,7 @@ void release() {
         o.ours.free();
         o = {};
     }
+    overlay::release();
     drop(g_box);
     drop(g_viewShader);
     drop(g_exposureShader);
@@ -463,6 +465,7 @@ void want(IDirect3DDevice9* dev, const Wants& w) {
 const Wants& wants() { return g_wants; }
 IDirect3DTexture9* exposure() { return g_exposure.texture; }
 IDirect3DSurface9* backBuffer() { return g_back.surface; }
+bool sceneThere() { return g_beforeUsed; }
 
 bool swaps() {
     const Kind k = pixelKind();
@@ -506,6 +509,7 @@ void afterDraw(IDirect3DDevice9* dev) {
         const RECT part = {LONG(v.X), LONG(v.Y), LONG(v.X + v.Width), LONG(v.Y + v.Height)};
         dev->StretchRect(g_back.surface, &part, g_before.surface, &part, D3DTEXF_NONE);
         g_beforeUsed = true;
+        overlay::sceneThere(dev, part);
     }
     g_swapped.curve = g_swapped.finishes = false;
     drop(g_swapped.target);

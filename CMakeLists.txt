@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(TransformedPatch VERSION 0.6.0 LANGUAGES C CXX)
+project(TransformedPatch VERSION 0.7.0 LANGUAGES C CXX)
 
 if(NOT WIN32)
   message(FATAL_ERROR "This is a Windows program. Configure with a preset: cmake --preset release")
@@ -61,23 +61,22 @@ target_link_libraries(tl_core PRIVATE tinyxml2)
 target_compile_options(tl_core PRIVATE -Wall -Wextra -Wshadow -Wconversion)
 
 # The character grid plugin for the Avatar and Mii racers (gridext.asi), built into the exe and
-# written beside the game while they are on. The runtime patch's loader loads it.
+# written to TransformedPatch\ while they are on. The runtime patch's loader loads it.
 add_library(gridext SHARED src/gridext/gridext.cpp)
 set_target_properties(gridext PROPERTIES PREFIX "" SUFFIX ".asi")
 target_compile_options(gridext PRIVATE -Wall -msse2 -mfpmath=sse -mstackrealign $<$<CONFIG:Debug>:-O2>)
 target_link_options(gridext PRIVATE -s)
 
-# Transformed Fix, the runtime patch: d3d9.dll (the loader) chains to DXVK or the system's
-# Direct3D 9 and loads every .asi beside the game, and TransformedFix.asi is the patch itself.
-# The exe carries both and installs them; the fix's own zip ships them without the launcher.
-# DXVK comes only in the release zips: the launcher never writes or removes it.
+# Transformed Fix, the runtime patch: the loader (built as d3d9.dll, installed as TransformedPatch.dll), which the launcher
+# adds to the game as it starts it, and TransformedFix.asi, the patch itself. The exe carries both and installs them.
+# DXVK comes only in the release zip: the launcher never writes or removes it.
 # They're built in fix/, away from Launcher.exe, which must never load the loader, and with -O2
 # and no LTO in every configuration, as tested.
 set(fx "${CMAKE_SOURCE_DIR}/src/fix")
 add_library(fix_loader SHARED src/fix/loader.cpp src/fix/loader.def)
 set_target_properties(fix_loader PROPERTIES OUTPUT_NAME d3d9)
 # The launcher's own pad recognition goes into the fix too, so both see a pad the same way.
-add_library(fix SHARED src/fix/fix.cpp src/fix/frame.cpp src/fix/motion.cpp src/fix/motion_shaders.cpp src/fix/particles.cpp src/fix/water.cpp src/fix/temporal.cpp src/fix/scaled.cpp src/fix/contact.cpp src/fix/upscale.cpp src/fix/hdr.cpp src/fix/display_page.cpp src/fix/online_play.cpp src/fix/content_id.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
+add_library(fix SHARED src/fix/fix.cpp src/fix/frame.cpp src/fix/motion.cpp src/fix/motion_shaders.cpp src/fix/particles.cpp src/fix/water.cpp src/fix/temporal.cpp src/fix/scaled.cpp src/fix/contact.cpp src/fix/overlay.cpp src/fix/upscale.cpp src/fix/hdr.cpp src/fix/display_page.cpp src/fix/online_play.cpp src/fix/content_id.cpp src/fix/table_changes.cpp src/fix/data_folder.cpp src/fix/pads.cpp src/fix/pad_icons.cpp src/fix/icon_sheet.cpp
   src/core/pad_identity.cpp src/core/patch_settings.cpp src/platform/steam_pads.cpp src/support/nothrow.cpp
   "${CMAKE_BINARY_DIR}/generated/shaders.h")
 set_target_properties(fix PROPERTIES OUTPUT_NAME TransformedFix SUFFIX ".asi")
@@ -120,14 +119,14 @@ add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/generated/shaders.h"
     kShadowLast "${fx}/shadow.hlsl" 2 kShadowWater "${fx}/shadow.hlsl" 3 kAoBlur "${fx}/aoblur.hlsl" 0
     kView "${fx}/view.hlsl" 0 kExposure "${fx}/exposure.hlsl" 0 kMotionView "${fx}/motion_view.hlsl" 0
     kTemporal "${fx}/temporal.hlsl" 0 kTemporalLight "${fx}/temporal_light.hlsl" 0 kTemporalGlow "${fx}/temporal_light.hlsl" 1 kCopy "${fx}/copy.hlsl" 0 kWas "${fx}/was.hlsl" 0 kMovers "${fx}/was.hlsl" 1 kDepthUp "${fx}/depth_up.hlsl" 0
-    kContact "${fx}/contact.hlsl" 0 kContactBlur "${fx}/contact.hlsl" 1 kContactWay "${fx}/contact.hlsl" 2 kContactOff "${fx}/contact.hlsl" 3 kContactOn "${fx}/contact.hlsl" 4 kContactBelow "${fx}/contact.hlsl" 10 kContactGround "${fx}/contact.hlsl" 11 kContactFound "${fx}/contact.hlsl" 9 kContactSun "${fx}/contact.hlsl" 5 kContactMoving "${fx}/contact.hlsl" 6 kContactMask "${fx}/contact.hlsl" 7 kContactLeft "${fx}/contact.hlsl" 8 kContactEarly "${fx}/contact.hlsl" 12
+    kContact "${fx}/contact.hlsl" 0 kContactBlur "${fx}/contact.hlsl" 1 kContactWay "${fx}/contact.hlsl" 2 kContactOff "${fx}/contact.hlsl" 3 kContactOn "${fx}/contact.hlsl" 4 kContactBelow "${fx}/contact.hlsl" 10 kContactGround "${fx}/contact.hlsl" 11 kContactFound "${fx}/contact.hlsl" 9 kContactHid "${fx}/contact.hlsl" 14 kContactSun "${fx}/contact.hlsl" 5 kContactMoving "${fx}/contact.hlsl" 6 kContactMask "${fx}/contact.hlsl" 7 kContactLeft "${fx}/contact.hlsl" 8 kContactEarly "${fx}/contact.hlsl" 12 kOverlayPut "${fx}/contact.hlsl" 13 kOverlayAll "${fx}/overlay.hlsl" 0
     kHdrCurve "${fx}/hdr_curve.hlsl" 0 kHdrPicture "${fx}/hdr_interface.hlsl" 0 kHdrFlat "${fx}/hdr_interface.hlsl" 1
     kHdrOut "${fx}/hdr_out.hlsl" 0 kHdrView "${fx}/hdr_out.hlsl" 1 kHdrMeasure "${fx}/hdr_out.hlsl" 2 kHdrMeasure2 "${fx}/hdr_out.hlsl" 3
     kHdrTest "${fx}/hdr_out.hlsl" 4 kHdrPortal "${fx}/hdr_portal.hlsl" 0
   COMMAND ${CMAKE_COMMAND} -E rename generated/shaders.tmp generated/shaders.h
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
   DEPENDS compile_shader "${fx}/box.hlsl" "${fx}/shadow.hlsl" "${fx}/aoblur.hlsl" "${fx}/view.hlsl" "${fx}/exposure.hlsl" "${fx}/motion_view.hlsl"
-    "${fx}/temporal.hlsl" "${fx}/temporal_light.hlsl" "${fx}/copy.hlsl" "${fx}/was.hlsl" "${fx}/depth_up.hlsl" "${fx}/contact.hlsl"
+    "${fx}/temporal.hlsl" "${fx}/temporal_light.hlsl" "${fx}/copy.hlsl" "${fx}/was.hlsl" "${fx}/depth_up.hlsl" "${fx}/contact.hlsl" "${fx}/overlay.hlsl"
     "${fx}/hdr_curve.hlsl" "${fx}/hdr_interface.hlsl" "${fx}/hdr_out.hlsl" "${fx}/hdr_portal.hlsl"
   COMMENT "Compiling the fix's shaders"
   VERBATIM)
@@ -156,12 +155,12 @@ add_library(tl_win STATIC
   src/app/profile.cpp
   src/app/fix_install.cpp
   src/fix/content_id.cpp
-  src/launch/game_launcher.cpp
+  src/fix/table_changes.cpp
   src/platform/download.cpp
   src/assets/embedded.cpp
   "${CMAKE_BINARY_DIR}/generated/assets.cpp")
 target_include_directories(tl_win PUBLIC src)
-target_compile_definitions(tl_win PUBLIC UNICODE _UNICODE TL_VERSION="${TL_VERSION}")
+target_compile_definitions(tl_win PUBLIC UNICODE _UNICODE TL_VERSION="${TL_VERSION}" TL_VERSION_FULL="${PROJECT_VERSION}")
 target_compile_options(tl_win PRIVATE -Wall -Wextra -Wshadow)
 target_link_libraries(tl_win PUBLIC tl_core tl_freetype winhttp version shell32 advapi32 ole32 oleaut32 wbemuuid)
 
@@ -181,6 +180,11 @@ add_library(tl_racers STATIC
   src/racers/install.cpp)
 target_compile_options(tl_racers PRIVATE -Wall -Wextra -Wshadow -msse2 -mfpmath=sse -mstackrealign -ffp-contract=off)
 target_link_libraries(tl_racers PUBLIC tl_win)
+
+# Getting the game folder in order, and starting the game.
+add_library(tl_launch STATIC src/app/setup.cpp src/app/dlss_download.cpp src/launch/game_launcher.cpp)
+target_compile_options(tl_launch PRIVATE -Wall -Wextra -Wshadow)
+target_link_libraries(tl_launch PUBLIC tl_racers)
 
 # The window: SDL3, Dear ImGui's draw lists, libwebp for the art.
 add_library(tl_ui STATIC
@@ -206,7 +210,7 @@ add_library(tl_ui STATIC
   src/ui/widgets.cpp
   src/ui/worker.cpp)
 target_compile_options(tl_ui PRIVATE -Wall -Wextra -Wshadow)
-target_link_libraries(tl_ui PUBLIC tl_win tl_racers tl_imgui webpdecoder SDL3::SDL3-static)
+target_link_libraries(tl_ui PUBLIC tl_launch tl_imgui webpdecoder SDL3::SDL3-static)
 
 add_executable(Launcher WIN32 src/app/main.cpp src/app/report.cpp src/support/nothrow.cpp)
 target_compile_options(Launcher PRIVATE -Wall -Wextra)
@@ -233,55 +237,53 @@ elseif(EXISTS "${tl_logo}" AND EXISTS "${tl_racer}" AND EXISTS "${tl_packer}")
     COMMENT "Packing LauncherArt.pak")
 else()
   set(tl_have_pak OFF)
-  message(STATUS "No LauncherArt.pak: building without it, and without the patch's release zip")
+  message(STATUS "No LauncherArt.pak: building without it, and without the release zip")
 endif()
 
-# The release zips. Release builds make them every time, other builds on request
-# (--target release_zip). Each is extracted whole into the game folder.
-# - Recommended-TransformedPatch-<version>.zip: Launcher.exe and LauncherArt.pak, with the fix and DXVK beside
-#   them. (The exe carries the fix, not DXVK, so the Patch page can put it back after a Remove.)
-# - TransformedFix-<version>.zip: the fix on its own, for use without the launcher.
-# GitHub lists a release's downloads by name: the prefix puts the full zip first.
-set(tl_fixdir "${CMAKE_SOURCE_DIR}/assets/fix")
-set(tl_fixpkg "${CMAKE_BINARY_DIR}/fix-package")
-set(tl_fixzip "${CMAKE_BINARY_DIR}/TransformedFix-${TL_VERSION}.zip")
-add_custom_command(OUTPUT "${tl_fixzip}"
-  COMMAND ${CMAKE_COMMAND} -E rm -rf "${tl_fixpkg}" "${tl_fixzip}"
-  COMMAND ${CMAKE_COMMAND} -E make_directory "${tl_fixpkg}/dxvk"
-  COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:fix_loader>" "$<TARGET_FILE:fix>"
-    "${tl_fixdir}/TransformedFix.ini" "${tl_fixdir}/TransformedFix.txt" "${tl_fixpkg}/"
-  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/LICENSE" "${tl_fixpkg}/TransformedFix-LICENSE.txt"
-  COMMAND ${CMAKE_COMMAND} -E copy "${TL_DXVK_D3D9}" "${tl_fixpkg}/dxvk/d3d9.dll"
-  COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/licenses/DXVK.txt" "${tl_fixpkg}/dxvk/LICENSE.txt"
-  COMMAND ${CMAKE_COMMAND} -E chdir "${tl_fixpkg}" ${CMAKE_COMMAND} -E tar cf "${tl_fixzip}" --format=zip --
-    d3d9.dll TransformedFix.asi TransformedFix.ini TransformedFix.txt TransformedFix-LICENSE.txt
-    dxvk/d3d9.dll dxvk/LICENSE.txt
-  DEPENDS fix_loader fix "${tl_fixdir}/TransformedFix.ini" "${tl_fixdir}/TransformedFix.txt"
-    "${CMAKE_SOURCE_DIR}/LICENSE" "${TL_DXVK_D3D9}" "${CMAKE_SOURCE_DIR}/licenses/DXVK.txt"
-  COMMENT "Zipping TransformedFix-${TL_VERSION}.zip"
-  VERBATIM)
-set(tl_zips "${tl_fixzip}")
+# The release: Recommended-TransformedPatch-<version>.zip, extracted whole into the game folder, over an older version too.
+# Release builds make it every time, other builds on request (--target release_zip).
+# - Launcher.exe and LauncherArt.pak. The exe carries everything of the patch's own and installs it, so none of that is
+#   beside it here: TransformedFix.ini above all, which would overwrite the player's settings.
+# - dxvk/: DXVK, for Windows.
+# - upscalers/: AMD's FSR, unmodified. (Without its frame generation, which players aren't offered. Nvidia's DLSS is
+#   downloaded by the launcher.)
+# GitHub lists a release's downloads by name: the prefix puts the zip first.
 if(tl_have_pak)
   add_custom_target(artpak ALL DEPENDS "${tl_pak}")
-  set(tl_patchpkg "${CMAKE_BINARY_DIR}/patch-package")
+  set(tl_pkg "${CMAKE_BINARY_DIR}/package")
   set(tl_zip "${CMAKE_BINARY_DIR}/Recommended-TransformedPatch-${TL_VERSION}.zip")
+  set(tl_zip_files "$<TARGET_FILE_NAME:Launcher>" LauncherArt.pak dxvk/d3d9.dll dxvk/LICENSE.txt)
+  set(tl_zip_from "${CMAKE_SOURCE_DIR}/licenses/DXVK.txt" "${TL_DXVK_D3D9}")
+  set(tl_zip_copy
+    COMMAND ${CMAKE_COMMAND} -E copy "${TL_DXVK_D3D9}" "${tl_pkg}/dxvk/d3d9.dll"
+    COMMAND ${CMAKE_COMMAND} -E copy "${CMAKE_SOURCE_DIR}/licenses/DXVK.txt" "${tl_pkg}/dxvk/LICENSE.txt")
+  if(TL_UPSCALER_SDKS)
+    set(tl_fsr "${TL_UPSCALER_SDKS}/fsr")
+    list(APPEND tl_zip_files upscalers/amd_fidelityfx_loader_vk.dll upscalers/amd_fidelityfx_upscaler_vk.dll
+      upscalers/LICENSE-AMD-FidelityFX.md)
+    list(APPEND tl_zip_from "${tl_fsr}/signedbin/amd_fidelityfx_loader_vk.dll"
+      "${tl_fsr}/signedbin/amd_fidelityfx_upscaler_vk.dll" "${tl_fsr}/docs/license.md")
+    list(APPEND tl_zip_copy
+      COMMAND ${CMAKE_COMMAND} -E copy "${tl_fsr}/signedbin/amd_fidelityfx_loader_vk.dll"
+        "${tl_fsr}/signedbin/amd_fidelityfx_upscaler_vk.dll" "${tl_pkg}/upscalers/"
+      COMMAND ${CMAKE_COMMAND} -E copy "${tl_fsr}/docs/license.md" "${tl_pkg}/upscalers/LICENSE-AMD-FidelityFX.md")
+  else()
+    message(STATUS "No TL_UPSCALER_SDKS: building without FSR and DLSS")
+  endif()
   add_custom_command(OUTPUT "${tl_zip}"
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "${tl_patchpkg}" "${tl_zip}"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${tl_fixpkg}" "${tl_patchpkg}"
-    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:Launcher>" "${tl_pak}" "${tl_patchpkg}/"
-    COMMAND ${CMAKE_COMMAND} -E chdir "${tl_patchpkg}" ${CMAKE_COMMAND} -E tar cf "${tl_zip}" --format=zip --
-      "$<TARGET_FILE_NAME:Launcher>" LauncherArt.pak
-      d3d9.dll TransformedFix.asi TransformedFix.ini TransformedFix.txt TransformedFix-LICENSE.txt
-      dxvk/d3d9.dll dxvk/LICENSE.txt
-    DEPENDS Launcher "${tl_pak}" "${tl_fixzip}"
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${tl_pkg}" "${tl_zip}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${tl_pkg}/dxvk" "${tl_pkg}/upscalers"
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:Launcher>" "${tl_pak}" "${tl_pkg}/"
+    ${tl_zip_copy}
+    COMMAND ${CMAKE_COMMAND} -E chdir "${tl_pkg}" ${CMAKE_COMMAND} -E tar cf "${tl_zip}" --format=zip -- ${tl_zip_files}
+    DEPENDS Launcher "${tl_pak}" ${tl_zip_from}
     COMMENT "Zipping Recommended-TransformedPatch-${TL_VERSION}.zip"
     VERBATIM)
-  list(APPEND tl_zips "${tl_zip}")
-endif()
-if(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
-  add_custom_target(release_zip ALL DEPENDS ${tl_zips})
-else()
-  add_custom_target(release_zip DEPENDS ${tl_zips})
+  if(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
+    add_custom_target(release_zip ALL DEPENDS "${tl_zip}")
+  else()
+    add_custom_target(release_zip DEPENDS "${tl_zip}")
+  endif()
 endif()
 
 # Tests: a console exe run by CTest (under Wine when cross-compiling). They are kept out of
@@ -306,7 +308,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
     src/ui/icons.cpp
     src/ui/nav.cpp
     src/ui/viewport.cpp)
-  target_link_libraries(tl_tests PRIVATE tl_core tl_racers)
+  target_link_libraries(tl_tests PRIVATE tl_launch)
   target_compile_options(tl_tests PRIVATE -Wall -Wextra)
   # The racer code's inline maths, as tl_racers builds it.
   set_source_files_properties(tests/test_racers.cpp PROPERTIES
@@ -317,7 +319,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
   # Developer check, not run by CTest: converts the racers from a disc image for comparing
   # with the reference tools' output. Needs the image, so it never runs unattended.
   add_executable(racers_tool tests/racers_tool.cpp)
-  target_link_libraries(racers_tool PRIVATE tl_racers)
+  target_link_libraries(racers_tool PRIVATE tl_launch)
   target_link_options(racers_tool PRIVATE -municode)
 
   # End to end: Launcher.exe's commands against a stand-in for the game.

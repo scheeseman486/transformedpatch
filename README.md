@@ -13,6 +13,7 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 - **Seriously, shadows look so much better now** oh my god.
 - **Full LOD at all distances**
 - **Application native supersampling** FXAA remains but if you have the GPU horsepower, this cleans up aliasing substantially.
+- **DLSS and FSR** antialiasing and upscaling, with motion vectors taken from the game itself. DLSS needs an Nvidia RTX card; FSR works on any graphics card.
 - **HDR output** with real highlights from the game's own lighting, separate brightness for the scene and the interface, and settings you can change mid-race. Off by default.
 - **WiiU Mii and Xbox 360 Avatar racers added to the roster** requires a copy of the Xbox 360 version. Doesn't overwrite existing racers.
 - **Hatsune Miku as an extra racer**, downloaded and installed for you from two mods on GameBanana. Danica Patrick stays.
@@ -20,10 +21,10 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 
 You need a legally owned copy of the game on Steam. Transformed Patch contains no game code or game data.
 
-It has two parts bundled together, though each works without the other:
+It has two parts, in one download:
 
-- **Transformed Launcher** replaces the game's rather busted `Launcher.exe` (which isn't actually a launcher lol). The new launcher replicates the functionality of the original configuration utility, but with a new, more controller friendly fullscreen UI. It also installs Transformed Fix and holds its settings.
-- **Transformed Fix** is an ASI patch that fixes bugs and enhances the game: unlocked frame rate, supersampling, anisotropic filtering, arbitrary aspect ratio, *much* better shadows and ambient occlusion, full-detail LODs.
+- **Transformed Launcher** replaces the game's rather busted `Launcher.exe` (which isn't actually a launcher lol). The new launcher replicates the functionality of the original configuration utility, but with a new, more controller friendly fullscreen UI. It also sets up Transformed Fix, holds its settings and starts the game with it.
+- **Transformed Fix** is a patch that fixes bugs and enhances the game as it runs, without changing the game's files: unlocked frame rate, DLSS and FSR, HDR, supersampling, anisotropic filtering, arbitrary aspect ratio, *much* better shadows and ambient occlusion, full-detail LODs.
 
 ## The new launcher
 
@@ -36,41 +37,57 @@ The original game's launcher was pretty broken. Controller support was "handled"
 - **Controls:** Controllers are detected and bound automatically, with button prompts for Xbox, PlayStation and Nintendo layouts. Race controls can be rebound on each controller and the keyboard; menu buttons cannot be rebound for the moment.
 - **Settings:** allows you to configure the game's language, set an auto launch countdown and change the launcher's own window config (fullscreen or windowed).
 
-The menu button next to **Launch** has **Launch unpatched**, which starts the game without the patch, for official online play. Turn off the added racers in Mods first.
+The menu button next to **Launch** has **Launch unpatched**, which starts the game exactly as shipped, for official online play. Nothing of the patch is in it, so there is nothing to switch off first.
 
 Mouse cursor, keyboard or a controller works fine. Touch is untested, but *should* work. Let me know!
 
 ## Install
 
+You need the Steam version of the game, on 64-bit Windows 10 or 11, or on Linux with **GE-Proton 11-1 or newer**.
+
 1. Download the latest version of Transformed Patch.
 2. In the game folder (in Steam: right-click the game › Manage › Browse local files), rename the original `Launcher.exe` to `Launcher.original.exe` or feel free to send the file to the sun.
 3. Extract everything from the zip into the game folder.
+4. On Linux, choose GE-Proton in Steam: right-click the game › Properties › Compatibility.
 
-Steam's **Configure** entry now opens Transformed Launcher.
+Steam's **Configure** entry now opens Transformed Launcher. Start the game from there.
 
-Steam's "Verify integrity of game files" will probably break things, but installing from the zip again should fix it.
+**Updating:** extract the new zip over the old version and start the launcher. It keeps your settings, moves added racers to their new place and removes files the new version doesn't need.
+
+Steam's "Verify integrity of game files" puts the original `Launcher.exe` back. Extract the zip again to fix it.
 
 `LauncherArt.pak` holds SEGA's logo and Sonic artwork. All rights to it belong to SEGA. It's distributed free of charge and non-commercially, and isn't covered by the project's licence. Without it, the launcher shows a plain text title.
 
-### The fix without the launcher
+### What goes where
 
-Extract everything from the supplied zip file into the game folder. Settings are in `TransformedFix.ini`; `TransformedFix.txt` says how to remove it. On Linux, Proton needs no launch options, except for HDR.
+The game's own files are never changed. Beside the game:
 
-### The fix's files
+- `Launcher.exe` and `LauncherArt.pak`;
+- `TransformedPatch\`: the patch and the added racers. The launcher makes this folder and keeps it up to date;
+- `TransformedFix.ini`, the patch's settings, `TransformedFix.txt` and `TransformedFix.log`;
+- `upscalers\`: AMD's FSR files, the program that runs FSR and DLSS, and Nvidia's DLSS file once you have downloaded it;
+- `dxvk\d3d9.dll`: DXVK, used on Windows only (Proton uses its own). You can put your own there instead; the launcher never touches it.
 
-- `d3d9.dll`, the loader. Extracting a zip replaces any `d3d9.dll` already there;
-- `TransformedFix.asi`, the patch, and `TransformedFix.ini`, its settings;
-- `dxvk\d3d9.dll`, DXVK, used on Windows only (Proton uses its own). The zips include a copy, but you can put your own there instead.
+To remove everything, delete `Launcher.exe`, `LauncherArt.pak`, the `TransformedPatch`, `upscalers` and `dxvk` folders and every file whose name starts with `TransformedFix`. If you renamed the original launcher, give it its name back.
 
-The launcher keeps the loader and patch in step with its own copy, and never touches `dxvk\`. To remove everything: turn off the added racers in Mods, then delete `Launcher.exe`, `LauncherArt.pak`, the `TransformedPatch`, `upscalers` and `dxvk` folders and every file whose name starts with `TransformedFix`.
+### Online play
 
 Online play is disabled while the patch is on, unless you switch on **Enable patched online play (no VAC)** in Mods (`Enabled=1` under `[Online]`). Then you only meet others who have the patch and the same added racers and tracks, on servers without VAC. Can't find each other? Compare the **match code** under the switch: it must be the same for everyone. It is new and little tested. The game runs at 60 fps online and goes back to your frame rate afterwards.
+
+## DLSS and FSR
+
+Choose one under **Anti-aliasing** in Display. With **Upscaling** off they only smooth edges. Quality, Balanced and Performance also draw the scene smaller, for a higher frame rate. The interface always stays at full resolution.
+
+- **FSR** comes with the patch and works on any graphics card.
+- **DLSS** needs an Nvidia RTX card and a file of Nvidia's that isn't in the zip. Choose **Download and install** in Display, and the launcher gets it from Nvidia's GitHub page (59 MB).
+
+Both need a graphics driver with Vulkan 1.2 or later. If one can't start, the game uses FXAA instead. The game's motion blur is never drawn while DLSS or FSR is on. They have only been tested on Linux with an Nvidia card so far. Reports from Windows, AMD and Intel are welcome!
 
 ## HDR
 
 Switch it on with **HDR** in Display, or in the game under **Options › Display Options**, which is in the pause menu too. The brightness levels are set there: the screen's peak, the scene and the interface.
 
-You need an HDR screen with HDR switched on in the system. On Linux you also need GE-Proton 11-1 or newer, a Wayland desktop and these launch options:
+You need an HDR screen with HDR switched on in the system. On Linux you also need a Wayland desktop and these launch options:
 
 ```
 PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 %command%
@@ -82,10 +99,7 @@ The game's motion blur is never drawn while HDR is on. HDR hasn't been tested on
 
 The Xbox 360 Avatar and WiiU Mii racers can be added to the PC game! No overwriting of existing characters required, it properly expands the roster.
 
-You need:
-
-- Transformed Fix;
-- a disc image (`.iso`) of your own Xbox 360 copy of Sonic & All Stars Racing Transformed. Yes, the Xbox version has both!
+You need a disc image (`.iso`) of your own Xbox 360 copy of Sonic & All Stars Racing Transformed. Yes, the Xbox version has both!
 
 In Mods, choose **Import from disc**. If you place your disc image in the game folder you'll get a prompt to read from that; otherwise a file prompt opens. The conversion should take a moment, afterwards a switch can turn the racers off and on. While they're on, online play needs the patch's own online mode, and only finds players who have them too.
 
@@ -93,7 +107,7 @@ The Xbox 360 Avatar and Mii character assets aren't available, but the game has 
 
 ## Hatsune Miku
 
-In Mods, choose **Download and install** next to Hatsune Miku. The launcher downloads two mods from GameBanana (251 MB), turns them into a racer of her own and switches her on. If you already have the two downloads, or want to get them yourself, choose **Install from zip files** instead and pick them: `hatsune_miku_58f4f.zip` and `hatsune_miku_voice_replacement_mod_v11_1512f.rar`, left as they are. A switch turns her off and on afterwards. Needs Transformed Fix; as with Avatar and Mii, online play then needs the patch's own online mode.
+In Mods, choose **Download and install** next to Hatsune Miku. The launcher downloads two mods from GameBanana (251 MB), turns them into a racer of her own and switches her on. If you already have the two downloads, or want to get them yourself, choose **Install from zip files** instead and pick them: `hatsune_miku_58f4f.zip` and `hatsune_miku_voice_replacement_mod_v11_1512f.rar`, left as they are. A switch turns her off and on afterwards. As with Avatar and Mii, online play then needs the patch's own online mode.
 
 All credit goes to the people who made the mods:
 
@@ -106,6 +120,8 @@ The mods replace Danica Patrick. Here Miku gets a slot of her own instead, with 
 
 Needs mingw-w64 for i686, CMake 3.25 or later, Ninja, Python 3, and Wine to compile the fix's shaders.
 
+The program that runs FSR and DLSS is only built if `TL_UPSCALER_SDKS` names a folder with the vendors' SDKs. It also needs mingw-w64 for x86_64 and LLVM's `ld.lld`. Without it, everything else still builds.
+
 ```sh
 cmake --preset release
 cmake --build --preset release
@@ -115,7 +131,8 @@ cmake --build --preset release
 
 - `Launcher.exe`, with the fix built in, and `LauncherArt.pak` (copied from the repository);
 - `fix/`: the fix's loader and patch;
-- the release zips, `Recommended-TransformedPatch-<version>.zip` and `TransformedFix-<version>.zip`.
+- `upscaler/`: the FSR and DLSS program, if it was built;
+- the release zip, `Recommended-TransformedPatch-<version>.zip`.
 
 The `debug` preset builds with symbols, and `--target release_zip` zips a debug build too.
 
@@ -125,9 +142,10 @@ The first configure downloads SDL3, Dear ImGui, FreeType, libwebp and DXVK into 
 
 - `src/core/`: the game's config files, the first-run profile and the controller binder. No UI, no Win32.
 - `src/platform/`: Win32: paths, displays, controllers (DirectInput, WMI), the log, starting the game.
-- `src/app/`, `src/launch/`: `Launcher.exe`'s commands, the profile, installing the fix, the launch.
+- `src/app/`, `src/launch/`: `Launcher.exe`'s commands, the profile, setting up and updating the game folder, the DLSS download, the launch.
 - `src/ui/`: the window: SDL3, Dear ImGui's draw lists, the screens.
 - `src/fix/`: Transformed Fix: the loader, the patch and its shaders.
+- `src/upscaler/`: the 64-bit program that runs FSR and DLSS for the game.
 - `src/racers/`: the added racers. The Avatar and Mii import (disc and archive readers, the converter), Hatsune Miku's download and conversion (`miku.cpp`, `unpack.cpp`), and the install.
 - `src/gridext/`: `gridext.asi`, the wider character grid, built into the exe.
 - `assets/`: fonts, the controller database, and the fix's settings file and readme.
@@ -138,7 +156,9 @@ The first configure downloads SDL3, Dear ImGui, FreeType, libwebp and DXVK into 
 
 ## Licence
 
-BSD 3-Clause: see [LICENSE](LICENSE). It covers the project's own code only. SEGA's art, DXVK and the third-party material listed in [THIRD_PARTY.md](THIRD_PARTY.md) keep their own terms.
+BSD 3-Clause: see [LICENSE](LICENSE). It covers the project's own code only. SEGA's art, DXVK, AMD's and Nvidia's files and the third-party material listed in [THIRD_PARTY.md](THIRD_PARTY.md) keep their own terms.
+
+This software uses NVIDIA DLSS. © NVIDIA Corporation. FSR is AMD's FidelityFX Super Resolution.
 
 ## AI notice
 

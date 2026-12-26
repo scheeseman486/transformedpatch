@@ -1,4 +1,6 @@
 #include "fix/content_id.h"
+#include "fix/data_folder.h"
+#include "fix/table_changes.h"
 
 #include <windows.h>
 #include <wchar.h>
@@ -51,7 +53,7 @@ bool list(const std::wstring& pattern, std::vector<Entry>& out) {
 
 void addName(Hash& h, const std::wstring& name) { h.add(name.c_str(), (name.size() + 1) * sizeof(wchar_t)); }
 
-bool addFile(Hash& h, const std::wstring& path) {
+bool addFile(Hash& h, const std::wstring& path, const std::vector<table_changes::Change>& changes = {}) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (f == INVALID_HANDLE_VALUE) return false;
@@ -59,23 +61,49 @@ bool addFile(Hash& h, const std::wstring& path) {
     std::uint64_t size = 0;
     DWORD n = 0;
     bool ok;
-    while ((ok = ReadFile(f, b.data(), static_cast<DWORD>(b.size()), &n, nullptr)) && n) h.add(b.data(), n), size += n;
+    while ((ok = ReadFile(f, b.data(), static_cast<DWORD>(b.size()), &n, nullptr)) && n) {
+        table_changes::apply(changes, size, b.data(), n);  // as the game will see it
+        h.add(b.data(), n);
+        size += n;
+    }
     CloseHandle(f);
     h.add(&size, sizeof size); // so that no two files run into each other
     return ok;
 }
 
-bool addFolder(Hash& h, const std::wstring& dir, const std::wstring& name, unsigned& files, int depth = 0) {
+// A folder of the game's Data and the same one in the patch's own data folder, whose files go first, as in the game.
+struct Folder {
+    std::wstring game, ours;
+    Folder in(const std::wstring& name) const { return {game + name + L"\\", ours + name + L"\\"}; }
+};
+
+bool list(const Folder& dir, std::vector<Entry>& out, std::vector<bool>* ours = nullptr) {
+    std::vector<Entry> mine;
+    bool ok = list(dir.game + L"*", out) & list(dir.ours + L"*", mine);
+    const auto before = [](const Entry& a, const Entry& b) { return a.name < b.name; };
+    std::vector<Entry> both = mine;
+    for (const Entry& e : out)
+        if (!std::binary_search(mine.begin(), mine.end(), e, before)) both.push_back(e);
+    std::sort(both.begin(), both.end(), before);
+    if (ours)
+        for (const Entry& e : both) ours->push_back(std::binary_search(mine.begin(), mine.end(), e, before));
+    out = std::move(both);
+    return ok;
+}
+
+bool addFolder(Hash& h, const Folder& dir, const std::wstring& name, unsigned& files, int depth = 0) {
     if (depth > 16) return false;
     std::vector<Entry> all;
-    bool ok = list(dir + L"*", all);
-    for (const Entry& e : all) {
+    std::vector<bool> ours;
+    bool ok = list(dir, all, &ours);
+    for (std::size_t i = 0; i < all.size(); i++) {
+        const Entry& e = all[i];
         const std::wstring inner = name + L"\\" + e.name;
         if (e.folder) {
-            ok &= addFolder(h, dir + e.name + L"\\", inner, files, depth + 1);
+            ok &= addFolder(h, dir.in(e.name), inner, files, depth + 1);
         } else {
             addName(h, inner);
-            ok &= addFile(h, dir + e.name);
+            ok &= addFile(h, (ours[i] ? dir.ours : dir.game) + e.name);
             files++;
         }
     }
@@ -93,16 +121,16 @@ Result compute(const std::wstring& gameDir) {
         std::snprintf(line, sizeof line, "%s%.200ls %08x", r.parts.empty() ? "" : ", ", what, id);
         r.parts += line;
     };
-    const std::wstring data = gameDir + L"Data\\";
+    const Folder data{gameDir + L"Data\\", gameDir + data_folder::kFolder};
 
     Hash tables;
-    r.ok &= addFile(tables, data + L"GameData.toc");
-    r.ok &= addFile(tables, data + L"GameData.M00");
+    r.ok &= addFile(tables, data.game + L"GameData.toc");
+    r.ok &= addFile(tables, data.game + L"GameData.M00", table_changes::read(gameDir));
     all.add(&tables.v, sizeof tables.v);
     note(L"tables", tables.folded());
 
     // Empty folders count as absent: the game comes with some.
-    const auto folder = [&](const std::wstring& dir, const std::wstring& name) {
+    const auto folder = [&](const Folder& dir, const std::wstring& name) {
         Hash h;
         unsigned files = 0;
         r.ok &= addFolder(h, dir, name, files);
@@ -110,15 +138,18 @@ Result compute(const std::wstring& gameDir) {
         all.add(&h.v, sizeof h.v);
         note(name.c_str(), h.folded());
     };
-    folder(data + L"gamedata\\", L"gamedata");
-    folder(data + L"gamemodedata\\", L"gamemodedata");
+    folder(data.in(L"gamedata"), L"gamedata");
+    folder(data.in(L"gamemodedata"), L"gamemodedata");
     std::vector<Entry> levels, plugins;
-    r.ok &= list(data + L"levels\\*", levels);
+    r.ok &= list(data.in(L"levels"), levels);
     for (const Entry& e : levels)
-        if (e.folder) folder(data + L"levels\\" + e.name + L"\\", L"levels\\" + e.name);
+        if (e.folder) folder(data.in(L"levels").in(e.name), L"levels\\" + e.name);
 
     // By name only: a new build of the same plugin plays the same. The patch itself is in the tag already.
-    r.ok &= list(gameDir + L"*.asi", plugins);
+    r.ok &= list(gameDir + L"*.asi", plugins) & list(gameDir + L"TransformedPatch\\*.asi", plugins);
+    const auto before = [](const Entry& a, const Entry& b) { return a.name < b.name; };
+    std::sort(plugins.begin(), plugins.end(), before);
+    plugins.erase(std::unique(plugins.begin(), plugins.end(), [](const Entry& a, const Entry& b) { return a.name == b.name; }), plugins.end());
     for (const Entry& e : plugins) {
         if (e.folder || e.name == L"transformedfix.asi") continue;
         addName(all, e.name);

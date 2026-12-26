@@ -97,7 +97,7 @@ struct Helper {
     // The vendors' parts take up to half a second to make. Now nobody waits for it; with the first job the race would.
     void prepare() {
         const auto picture = [&](int i) { return pictures[i].image ? &pictures[i] : nullptr; };
-        const Pictures p = {picture(helper::Colour), picture(helper::Depth), picture(helper::Motion), picture(helper::Exposure), picture(helper::Result), picture(helper::Screen), picture(helper::Between), picture(helper::Was), picture(helper::Bare)};
+        const Pictures p = {picture(helper::Colour), picture(helper::Depth), picture(helper::Motion), picture(helper::Exposure), picture(helper::Result), picture(helper::Screen), picture(helper::Between), picture(helper::Was)};
         helper::Job j = {};
         j.w = s.w;
         j.h = s.h;
@@ -145,7 +145,7 @@ struct Helper {
         d.vkCmdResetQueryPool(c, times, at * kStamps, kStamps);
 
         const bool up = j.work == helper::Work::Upscale, plain = (up ? s.vendor : s.generator) == helper::Vendor::Copy;
-        const auto reads = [&](int i) { return i == helper::Depth || i == helper::Was || i == helper::Motion || (up ? i == helper::Colour || i == helper::Exposure : i == helper::Screen || i == helper::Bare); };
+        const auto reads = [&](int i) { return i == helper::Depth || i == helper::Was || i == helper::Motion || (up ? i == helper::Colour || i == helper::Exposure : i == helper::Screen); };
         const int to = up ? helper::Result : helper::Between;
         const auto ready = plain ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
         vk::Barriers take, give;
@@ -154,7 +154,7 @@ struct Helper {
         d.barriers(c, take);
         d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * kStamps);
         const auto picture = [&](int i) { return pictures[i].image ? &pictures[i] : nullptr; };
-        const Pictures p = {picture(helper::Colour), picture(helper::Depth), picture(helper::Motion), picture(helper::Exposure), picture(helper::Result), picture(helper::Screen), picture(helper::Between), picture(helper::Was), picture(helper::Bare)};
+        const Pictures p = {picture(helper::Colour), picture(helper::Depth), picture(helper::Motion), picture(helper::Exposure), picture(helper::Result), picture(helper::Screen), picture(helper::Between), picture(helper::Was)};
         const bool ok = up ? vendor && vendor->upscale(c, j, p) : generator && s.generates && generator->generate(c, j, p);
         d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * kStamps + 1);
 #ifdef TP_RECORD

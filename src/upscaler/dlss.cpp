@@ -221,12 +221,11 @@ struct Dlss final : Vendor {
         if (!s->generates) return false;
         const bool fresh = !fits(made, j, false);
         if (fresh && !makeBetween(cb, j, p)) return false;
-        NVSDK_NGX_Resource_VK screen = resource(p.screen), depth = resource(p.depth), motion = resource(p.motion), result = resource(p.between, true), bare = resource(p.bare ? p.bare : p.screen);
+        NVSDK_NGX_Resource_VK screen = resource(p.screen), depth = resource(p.depth), motion = resource(p.motion), result = resource(p.between, true);
         NVSDK_NGX_VK_DLSSG_Eval_Params e = {};
         e.pBackbuffer = &screen;
         e.pDepth = &depth;
         e.pMVecs = &motion;
-        e.pHudless = p.bare ? &bare : nullptr;
         e.pOutputInterpFrame = &result;
         const Camera now = camera(j);
         if (fresh || j.reset) last = now;

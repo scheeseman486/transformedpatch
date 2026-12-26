@@ -17,6 +17,9 @@ Profile loadProfile(const Paths& paths) {
         p.firstRun = true;
     }
     p.prefs = readPrefs(p.ini);
+    // Which version last wrote the file, for a later one that has to know. Up to 0.6 there was none.
+    if (p.ini.get("launcher", "patchVersion").value_or("") != TL_VERSION_FULL)
+        p.prefsDirty = true;
     if (win::readFile(paths.settingsXml(), text) && p.settingsDoc.parse(text)) {
         p.settingsExisted = true;
         p.settings = p.settingsDoc.read();
@@ -63,14 +66,6 @@ void adoptPatch(Profile& p) {
         p.patch = p.patchSaved;
     p.patch.enabled = true;
     p.patchDirty = !(p.patch == p.patchSaved);
-}
-
-std::string installPatch(Profile& p) {
-    std::string error = fix::installFix(p.paths.gameDir);
-    if (!error.empty())
-        log::write("fix: %s", error.c_str());
-    adoptPatch(p);
-    return error;
 }
 
 void applyFirstRun(Profile& p, DisplayMode desktop, const std::vector<Adapter>& adapters) {
@@ -125,7 +120,8 @@ bool saveProfile(Profile& p) {
     }
     if (p.prefsDirty) {
         writePrefs(p.ini, p.prefs);
-        p.ini.setInt("launcher", "version", 1);  // also the first-run marker
+        p.ini.setInt("launcher", "version", 1);  // the file's own layout, and the first-run marker
+        p.ini.set("launcher", "patchVersion", TL_VERSION_FULL);
         if (win::writeFileAtomic(p.paths.launcherIni(), p.ini.text())) {
             p.prefsDirty = false;
         } else {

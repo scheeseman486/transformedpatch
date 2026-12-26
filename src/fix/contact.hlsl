@@ -129,29 +129,35 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
 sampler2D depth : register(s0);   // with everything solid in it
 sampler2D early : register(s1);   // the distances the occlusion was made from, at half the size
 sampler2D shading : register(s2);
-float4 tint : register(c0); // how dark full occlusion is
+float4 tint : register(c0); // how dark full occlusion is; 1 / the shadow map's width
 float4 lens : register(c1); // depth = x + y / distance; 1 / half the size
 sampler2D shadowMap : register(s3);
 sampler2D marks : register(s4);
 float4 maps[12] : register(c4); // the sun's, the finest first: from the view to across, down and depth
 float4 tops : register(c16);    // where each starts, down
 float4 view : register(c17);    // half the view's width and height at distance 1; how many maps are on top of each other; the least depth between a thing and its shadow
-bool shaded(float2 uv, float far) {
+float shaded(float2 uv, float far) { // how much of the shadow filter's five pixels is (shadow.hlsl)
     const float4 p = float4((uv.x * 2 - 1) * view.x * far, (1 - uv.y * 2) * view.y * far, -far, 1);
     float4 at = 0; // z: its depth there; w: whether there is one. A map that isn't there is all 0, and has nothing in it
     [unroll] for (int i = 3; i >= 0; i--) {
         const float3 to = float3(dot(maps[i * 3], p), dot(maps[i * 3 + 1], p), dot(maps[i * 3 + 2], p));
         at = max(abs(to.x - 0.5), abs((to.y - tops[i]) * view.z - 0.5)) < 0.495 ? float4(to, 1) : at;
     }
-    const float n = tex2Dlod(marks, float4(at.xy, 0, 0)).a;
-    return at.w * (n > 0.002) * (n < 0.24) * (tex2Dlod(shadowMap, float4(at.xy, 0, 0)).x < at.z - view.w);
+    float sum = 0;
+    [unroll] for (int y = -1; y <= 1; y++)
+        [unroll] for (int x = -1; x <= 1; x++) {
+            const float4 to = float4(at.xy + float2(x, y * view.z) * tint.w * 1.67, 0, 0);
+            const float n = tex2Dlod(marks, to).a;
+            sum += (n > 0.002) * (n < 0.24) * (tex2Dlod(shadowMap, to).x < at.z - view.w);
+        }
+    return at.w * sum / 9;
 }
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     // Water, lava and glowing models come later and hide the ground with its shading. They are nearer than anything was. The sky is not.
     const float now = abs(lens.y / min(tex2Dlod(depth, float4(uv, 0, 0)).r - lens.x, -1e-7));
     const float2 h = lens.zw * 0.5;
     const float4 was = abs(float4(tex2Dlod(early, float4(uv + h, 0, 0)).x, tex2Dlod(early, float4(uv - h, 0, 0)).x, tex2Dlod(early, float4(uv + float2(h.x, -h.y), 0, 0)).x, tex2Dlod(early, float4(uv + float2(-h.x, h.y), 0, 0)).x));
-    if (now < min(min(min(was.x, was.y), min(was.z, was.w)) * 0.98, 5000)) return float4(shaded(uv, now) ? 0 : 1, 1, 1, 0);
+    [branch] if (now < min(min(min(was.x, was.y), min(was.z, was.w)) * 0.98, 5000)) return float4(1 - shaded(uv, now), 1, 1, 0);
     const float2 a = tex2Dlod(shading, float4(uv, 0, 0)).xy;
     const float3 f = lerp(tint.rgb, 1, a.x * a.x) / max(lerp(tint.rgb, 1, a.y * a.y), 0.01);
     return float4(clamp(f, 0.004, 1), 1);
@@ -221,17 +227,28 @@ float3 code(float3 c) {
 // What a picture has beyond what its light explains stays, but dims along with it.
 float3 instead(float3 picture, float3 was, float3 now) { return now + (picture - was) * saturate(most(now) / max(most(was), 1e-3)); }
 
-#if KIND == 3 // off a real picture
-sampler2D picture : register(s0);
-sampler2D bare : register(s1); // without the interface, which has none of it
-sampler2D left : register(s2); // KIND 8's
-sampler2D scene : register(s3);
-sampler2D before : register(s4); // the scene without flames and the like
-sampler2D share : register(s5); // KIND 5's
+#if KIND == 13 // the interface onto a generated picture, see overlay.h. c7 is for its white, which isn't eased
+sampler2D picture : register(s0); // the generated one, without
+sampler2D screen : register(s1);  // the real one with it
+sampler2D bare : register(s2);    // and without
+sampler2D back : register(s3);    // our back buffer. Alpha: how much of the scene shows through
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    const float4 at = float4(uv, 0, 0);
+    const float3 p = tex2Dlod(picture, at).rgb, s = tex2Dlod(screen, at).rgb, b = tex2Dlod(bare, at).rgb;
+    const float shows = saturate(tex2Dlod(back, at).a);
+    [branch] if (shows > 0.998 && all(abs(s - b) < 0.002)) return float4(p, 1);
+    return float4(peak.w ? code(light(s) + (light(p) - light(b)) * shows) : s + (p - b) * shows, 1);
+}
+#elif KIND == 3 // off a real picture
+sampler2D picture : register(s0); // it has no interface
+sampler2D left : register(s1); // KIND 8's
+sampler2D scene : register(s2);
+sampler2D before : register(s3); // the scene without flames and the like
+sampler2D share : register(s4); // KIND 5's
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     const float4 at = float4(uv, 0, 0);
     const float3 c = tex2Dlod(picture, at).rgb;
-    if (!there.x || any(abs(c - tex2Dlod(bare, at).rgb) > 0.006)) return float4(c, 1);
+    if (!there.x) return float4(c, 1);
     const float4 o = size.z ? tex2Dlod(left, at) : 1, s = tex2Dlod(share, at);
     const float3 f = max(lerp(1, o.rgb, o.a) * (s.r < 0.5 ? 1 - s.rgb / 0.49 * s.a * o.a : 1), 0.004), all = min(max(tex2Dlod(scene, at).rgb, 0), 65504), solid = there.y ? min(max(tex2Dlod(before, at).rgb, 0), 65504) : all;
     [branch] if (all(f > 0.999) && all(abs(all - solid) <= all * 0.002)) return float4(c, 1);
@@ -239,14 +256,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     const float3 glow = b.rgb * bloomScale.rgb, to = instead(peak.w ? light(c) : c, finished(all * b.a, glow), finished(solid * b.a / f, glow));
     return float4(peak.w ? code(to) : to, 1);
 }
-#else // onto the generated one. KIND 10 finds what water shows, 11 where that is in the real ones, 9 how much there is to do, and 4 does it
+#else // onto the generated one. KIND 10 finds what water shows, 11 where that is in the real ones, 9 how much there is to do, 14 what a car hid, and 4 does it
 sampler2D picture : register(s0);
 #if KIND == 11
 sampler2D early : register(s1); // KIND 12's
 sampler2D earlyWas : register(s2);
-#else
-sampler2D screen : register(s1);
-sampler2D bare : register(s2);
 #endif
 sampler2D left : register(s3);
 sampler2D leftWas : register(s4);
@@ -265,14 +279,14 @@ sampler2D below : register(s15); // KIND 10's
 #elif KIND == 9
 sampler2D below : register(s15); // KIND 11's
 #else
-sampler2D found : register(s15); // KIND 9's
+sampler2D found : register(s15); // KIND 9's, and for 4 KIND 14's
 #endif
 float4 toX : register(c8); // was.hlsl's
 float4 toY : register(c9);
 float4 toZ : register(c10);
 float4 lens : register(c11);
 
-#if KIND == 9 || KIND == 10 || KIND == 11
+#if KIND == 9 || KIND == 10 || KIND == 11 || KIND == 14
 float2 stood(float2 uv, float far) { // where a point of the standing world was in the last picture
     const float4 p = float4(float2(uv.x * 2 - 1, 1 - uv.y * 2) * far, far, 1);
     return float2(dot(p, toX), dot(p, toY)) / max(dot(p, toZ), 1e-3) * float2(0.5, -0.5) + 0.5;
@@ -372,6 +386,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     return float4(found, (was ? now ? 3 : 1 : 2) * (g.z > 0 ? 1 : -1), g.w);
 }
 #elif KIND == 9
+float apart(float3 c, float3 one, float3 two) { // from what lies between those two
+    const float3 across = two - one;
+    return length(c - one - across * saturate(dot(c - one, across) / max(dot(across, across), 1e-6))) / (0.05 + 0.25 * length(across));
+}
 
 // Alpha from 1: how much light is left; to 2 at the edges of what moves by itself. Alpha 0 to -1: water; how much of it is ours, and its light.
 float edge(float2 there_, float2 then) {
@@ -385,10 +403,6 @@ float edge(float2 there_, float2 then) {
             most_ = max(most_, max(s, t));
         }
     return saturate(max(most(most_.rgb - least.rgb), most_.w - least.w) * 8 - 1);
-}
-float apart(float3 c, float3 one, float3 two) { // from what lies between those two
-    const float3 across = two - one;
-    return length(c - one - across * saturate(dot(c - one, across) / max(dot(across, across), 1e-6))) / (0.05 + 0.25 * length(across));
 }
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     const float2 half_ = tex2Dlod(way, float4(uv, 0, 0)).xy * size.xy * 0.5;
@@ -439,15 +453,18 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     const bool mine = dark.r > 0.5 || min(dot(m1, m1), dot(m2, m2)) > 6 + 0.02 * dot(m, m), mineWas = darkWas.r > 0.5;
     // So do its shadows, on the water and on the bottom, but not what they fall on: in the shadow, water has to come from the shadow.
     const float shade = max(dark.a, 1 - now.r), shadeWas = max(darkWas.a, 1 - was.r);
-    const bool dim = shade + shadeWas > 0.5;
+    const float dim = (shade + shadeWas) / 2;
     const float3 along = tex2Dlod(beforeWas, float4(uv + half_, 0, 0)).rgb, alongNow = tex2Dlod(before, float4(uv - half_, 0, 0)).rgb;
     const float4 lr = tex2Dlod(leftWas, float4(r, 0, 0)), lq = tex2Dlod(left, float4(q, 0, 0));
     // The boat's edge is soft: not within two pixels of it.
     float2 by = float2(tex2Dlod(shareWas, float4(r - float2(0, 2) * size.xy, 0, 0)).r, tex2Dlod(share, float4(q - float2(0, 2) * size.xy, 0, 0)).r);
     by = max(by, float2(tex2Dlod(shareWas, float4(r - float2(2, 0) * size.xy, 0, 0)).r, tex2Dlod(share, float4(q - float2(2, 0) * size.xy, 0, 0)).r));
     by = max(by, float2(tex2Dlod(shareWas, float4(r + float2(2, 0) * size.xy, 0, 0)).r, tex2Dlod(share, float4(q + float2(2, 0) * size.xy, 0, 0)).r));
-    const bool wetR = within(r) && lr.a < 0.1, old = wetR && hasWas && max(sr.r, by.x) < 0.5 && (max(sr.a, 1 - lr.r) > 0.25) == dim, fresh = within(q) && has && lq.a < 0.1 && max(sq.r, by.y) < 0.5 && (max(sq.a, 1 - lq.r) > 0.25) == dim;
-    const float with = mine || mineWas || (dim && !old && !fresh);
+    const bool wetR = within(r) && lr.a < 0.1, old = wetR && hasWas && max(sr.r, by.x) < 0.5, fresh = within(q) && has && lq.a < 0.1 && max(sq.r, by.y) < 0.5;
+    // Which of the two: the older. At the soft edge of a shadow, as much of each as makes this much shadow.
+    const float dimR = max(sr.a, 1 - lr.r), dimQ = max(sq.a, 1 - lq.r), across = dimR - dimQ;
+    const float older = old && fresh ? abs(across) > 0.1 ? saturate((dim - dimQ) / across) : 1 : old;
+    const float with = mine || mineWas ? 1 : saturate(dim * 4) * (old || fresh ? saturate((dim - lerp(dimQ, dimR, older)) * 4 - 1) : 1);
     // Under the boat it may be in neither: the boat was in the way, and now it is past the edge. Then its mirror image there.
     const float2 back = clamp(q, 0, 1) * 2 - q, miss = (uv - (q + r) / 2) / size.xy;
     const float4 lb = tex2Dlod(left, float4(back, 0, 0));
@@ -466,13 +483,49 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         ours = neither ? 0 : max(saturate(2 - off), free);
     }
     if (there.z > 1.5) return float4(max(ours, with), dot(q - qTop, q - qTop) > 0, free, -1);
-    return float4(lerp(old || !(fresh || mirror) ? a : z, (mineWas && !mine) || (mine == mineWas && shadeWas >= shade) ? along : alongNow, with), -max(ours, with));
+    return float4(lerp(old || fresh ? lerp(z, a, older) : mirror ? z : a, (mineWas && !mine) || (mine == mineWas && shadeWas >= shade) ? along : alongNow, with), -max(ours, with));
+}
+#elif KIND == 14
+// Ground that a car hid in one of the two real pictures. The generator only knows the car as this one shows it. While it turns, some of
+// what the last one shows of it is out of sight by now, and that was left on the ground as a faint copy of the tyre's edge.
+float apart(float3 c, float3 one, float3 two) { // from what lies between those two
+    const float3 across = two - one;
+    return length(c - one - across * saturate(dot(c - one, across) / max(dot(across, across), 1e-6))) / (0.05 + 0.25 * length(across));
+}
+float3 bare(float3 c, float4 l, float4 sun) { // light without the shading that goes along with things. The same as KIND 3
+    return min(max(c, 0), 65504) / max(lerp(1, l.rgb, l.a) * (sun.r < 0.5 ? 1 - sun.rgb / 0.49 * sun.a * l.a : 1), 0.004);
+}
+bool near(sampler2D from, float2 at) { // whether something that moves by itself is there, or within two pixels
+    const float2 o = 2 * size.xy;
+    return max(max(tex2Dlod(from, float4(at.x - o.x, at.y, 0, 0)).r, tex2Dlod(from, float4(at.x + o.x, at.y, 0, 0)).r), max(tex2Dlod(from, float4(at.x, at.y - o.y, 0, 0)).r, tex2Dlod(from, float4(at.x, at.y + o.y, 0, 0)).r)) > 0.5;
+}
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    const float4 at = float4(uv, 0, 0), is = tex2Dlod(found, at);
+    const float2 half_ = tex2Dlod(way, at).xy * size.xy * 0.5, m = tex2Dlod(motion, at).xy * size.xy * 0.5;
+    [branch] if (is.a < 0.5 || !any(half_) || near(share, uv - half_) || near(shareWas, uv + half_)) return is; // water; nothing moves here; that itself
+    [branch] if (!near(shareWas, uv + m) && !near(share, uv - m) && tex2Dlod(share, at).r < 0.5) return is;
+    float2 q = uv, r = uv; // where the ground is in this picture and in the last one
+    [loop] for (int n = 0; n < 5; n++) {
+        r = origin(q);
+        q += uv - (q + r) / 2;
+    }
+    const float2 miss = (uv - (q + r) / 2) / size.xy;
+    const float4 sq = tex2Dlod(share, float4(q, 0, 0)), sr = tex2Dlod(shareWas, float4(r, 0, 0));
+    const bool now = within(q) && sq.r < 0.5 && !near(share, q), was = within(r) && sr.r < 0.5 && !near(shareWas, r);
+    [branch] if (now == was || dot(miss, miss) > 0.25) return is;
+    // Only one shows it. Then all of it comes from that one, if what the generator has is half ground and half the car in the other.
+    const float4 b = tex2Dlod(bloom, at);
+    const float3 p = tex2Dlod(picture, at).rgb, c = peak.w ? light(p) : p, glow = b.rgb * bloomScale.rgb;
+    const float3 a = bare(tex2Dlod(beforeWas, float4(r, 0, 0)).rgb, tex2Dlod(leftWas, float4(r, 0, 0)), sr), z = bare(tex2Dlod(before, float4(q, 0, 0)).rgb, tex2Dlod(left, float4(q, 0, 0)), sq);
+    const float3 ground = finished((now ? z : a) * b.a, glow), car = finished((now ? a : z) * b.a, glow), to = car - ground;
+    if (apart(c, ground, car) > 1.5 || dot(c - ground, to) > 0.75 * dot(to, to)) return is;
+    return float4((now ? z : a) * is.rgb, -1);
 }
 #else
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     const float4 at = float4(uv, 0, 0);
     const float3 p = tex2Dlod(picture, at).rgb;
-    if (!there.x || any(abs(tex2Dlod(screen, at).rgb - tex2Dlod(bare, at).rgb) > 0.006)) return float4(p, 1);
+    if (!there.x) return float4(p, 1);
     const float4 b = tex2Dlod(bloom, at), l = there.y ? tex2Dlod(layer, at) : float4(0, 0, 0, 1), to_ = tex2Dlod(found, at);
     const float ours = saturate(-to_.a);
     const float3 f = to_.a > 0.5 ? to_.rgb : 1;

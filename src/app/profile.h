@@ -26,7 +26,7 @@ struct Profile {
     bool backedUp = false;         // settings.xml.bak was written this run (Main shows a banner)
     bool settingsDirty = false;
     bool prefsDirty = false;
-    bool patchInstalled = false;  // TransformedFix.asi and its loader are beside the game; false only until, or if, the launcher can't put them there
+    bool patchInstalled = false;  // TransformedFix.asi and its loader are there; false only until, or if, the launcher can't put them there
     PatchSettings patch;
     PatchSettings patchSaved;  // as last read or written
     bool patchDirty = false;
@@ -39,10 +39,8 @@ Profile loadProfile(const Paths& paths);
 // empty before the worker thread has run, in which case the desktop size is used.
 GameSettings recommendedFor(const Profile& p, DisplayMode desktop, const std::vector<Adapter>& adapters);
 
-// Installs or updates the patch, which every launch but an unpatched one uses, and takes over its
-// settings: changes not saved yet stay, and it's switched on. An error for the user, or "".
-std::string installPatch(Profile& p);
-// The second half alone, after the files were written elsewhere (the worker thread).
+// Takes over the patch's settings, once its files are in place (app/setup.h): changes not saved yet
+// stay, and it's switched on.
 void adoptPatch(Profile& p);
 
 // First run: copies an existing settings.xml to settings.xml.bak, puts the recommended

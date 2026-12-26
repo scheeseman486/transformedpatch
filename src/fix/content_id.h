@@ -14,8 +14,9 @@ struct Result {
 
 // `gameDir` ends with a backslash. Reads files, so it takes a moment: not for the game's own thread.
 //
-// Counted: the game's data tables (Data\GameData.*, which hold the racers and their handling), loose files that replace
-// or add to them, every added track with all its files, and the plugins beside the game.
+// Counted: the game's data tables (Data\GameData.*, which hold the racers and their handling) with the added racers that
+// are on (table_changes.h), loose files that replace or add to them, every added track with all its files, and the
+// plugins. Loose files are the game's Data and the patch's own (data_folder.h).
 // Not counted: racers' models and textures. They only change looks, and an import differs a little between discs.
 Result compute(const std::wstring& gameDir);
 

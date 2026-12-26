@@ -11,7 +11,6 @@
 #include "platform/paths.h"
 #include "platform/process.h"
 #include "platform/win.h"
-#include "racers/install.h"
 #include "ui/app.h"
 #include "ui/pads.h"
 
@@ -108,8 +107,6 @@ int runLaunch(const tl::Options& opts) {
     req.gameArgs = opts.gameArgs;
     req.unpatched = opts.unpatched;
     req.controllersXml = controllersNow(profile);
-    for (const tl::racers::Who who : {tl::racers::Who::AvatarMii, tl::racers::Who::Miku})
-        req.racersOn = req.racersOn || tl::racers::racerStatus(paths.gameDir, who).enabled;
     std::string error;
     if (!tl::launchGame(profile, req, error)) {
         tl::log::write("--launch failed: %s", error.c_str());

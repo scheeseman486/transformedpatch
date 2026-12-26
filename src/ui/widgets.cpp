@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <iterator>
 
 namespace tl::ui {
@@ -221,6 +222,27 @@ void lockedRow(Ctx& c, Rect r, std::string_view label, std::string_view value) {
 
 void rowNote(Ctx& c, float x, float rowBottom, std::string_view text) {
     c.p.text(Font::Medium, 15, x + 4, rowBottom + 8, col::Muted, text, 0, 20);
+}
+
+Rect popoverPanel(Ctx& c, float w, float h) {
+    const Viewport& v = c.v;
+    const float bottom = v.H - (c.ui.mode() == InputMode::Gamepad ? metric::HintBarH : 0);
+    c.p.fill({0, 0, v.W, v.H}, Color(0x0B1F4D).alpha(0.45f));
+    const Rect panel{std::round((v.W - w) / 2), std::round((bottom - h) / 2), w, h};
+    c.p.box(panel, col::White, col::Border, 16, 1.5f);
+    return panel;
+}
+
+void progressBar(Ctx& c, float x, float y, float w, float share, bool cancelling) {
+    const float pct = std::clamp(share, 0.0f, 1.0f);
+    char label[8];
+    std::snprintf(label, sizeof label, "%d%%", static_cast<int>(pct * 100));
+    const float lw = 64;
+    const Rect track{x, y, w - lw - 12, 14};
+    c.p.box(track, col::Row, col::RowEdge, 7, 1);
+    if (pct > 0)
+        c.p.fill({track.x, track.y, std::max(14.0f, track.w * pct), track.h}, cancelling ? col::SwitchOff : col::Blue, 7);
+    c.p.textIn({track.r() + 12, track.y - 10, lw, 34}, Font::SemiBold, 18, col::Navy, label, 1.0f);
 }
 
 void warnBox(Ctx& c, Rect r, std::string_view text) {

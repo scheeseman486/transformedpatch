@@ -1,17 +1,22 @@
 Transformed Fix for Sonic & All-Stars Racing Transformed (Steam)
 
-Install
-  Copy everything here into the folder with ASN_App_PcDx9_Final.exe.
-  Settings are in TransformedFix.ini, or on the pages of Transformed Launcher.
-  On Linux, Proton needs no launch options, except for HDR.
+Install or update
+  Extract the whole zip into the folder with ASN_App_PcDx9_Final.exe and start Launcher.exe. It does the rest,
+  and keeps your settings. Linux needs GE-Proton 11-1 or newer.
+
+Start
+  From Transformed Launcher. Launch unpatched, in the menu beside its Launch button, starts the game as shipped.
+
+Settings
+  On the pages of Transformed Launcher, or in TransformedFix.ini.
 
 Remove
-  Delete d3d9.dll, the dxvk folder and every file whose name starts with TransformedFix.
-  The game's own files are never changed.
+  Delete Launcher.exe, LauncherArt.pak, the TransformedPatch, upscalers and dxvk folders and every file whose
+  name starts with TransformedFix. The game's own files are never changed.
 
 Files
-  d3d9.dll             loads the fix, then DXVK (Windows) or Proton's own DXVK
-  TransformedFix.asi   the fix
+  TransformedPatch\    the fix and the racers you added
+  upscalers\           FSR and DLSS
   dxvk\d3d9.dll        DXVK, used on Windows only
 
 Frame rate
@@ -20,7 +25,7 @@ Frame rate
 HDR
   Off by default. Turn it on and set the brightness in the game, under Options or the pause menu's Options,
   in Display Options. Needs an HDR display.
-  Linux needs GE-Proton 11-1 or newer and these launch options:
+  Linux also needs a Wayland desktop and these launch options:
   PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 %command%
 
 Online
@@ -29,8 +34,7 @@ Online
   Everyone needs the same version of the fix and the same added racers and tracks: compare the match
   code on Transformed Launcher's Mods page, or the "tag" line in TransformedFix.log. The frame rate is 60
   online and returns to your setting afterwards.
-  To play everyone else, turn off any racers you added in Transformed Launcher, then choose Launch unpatched
-  in the menu beside its Launch button. Without the launcher, set Enabled=0 under [Patch].
+  To play everyone else, choose Launch unpatched.
 
 If something goes wrong
   See TransformedFix.log beside the game.

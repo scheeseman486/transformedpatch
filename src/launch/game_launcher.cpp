@@ -1,6 +1,6 @@
 #include "launch/game_launcher.h"
 
-#include "app/fix_install.h"
+#include "app/setup.h"
 #include "platform/log.h"
 #include "platform/process.h"
 #include "platform/win.h"
@@ -17,11 +17,8 @@ bool launchGame(Profile& profile, const LaunchRequest& req, std::string& error) 
     // starts exactly as shipped, with nothing of ours in it.
     std::wstring loader;
     if (!req.unpatched) {
-        // The launcher's window keeps the files current; --launch, or a failure there, leaves it to this.
-        if (!profile.patchInstalled || fix::loaderUpdateDue(profile.paths.gameDir))
-            error = installPatch(profile);
-        else
-            adoptPatch(profile);
+        // The window did this when it opened, and then it changes nothing; --launch leaves it to this.
+        error = setUp(profile);
         if (error.empty() && !win::fileExists(profile.paths.patchLoader()))
             error = "The patch's loader is missing";
         if (!error.empty()) {
@@ -29,12 +26,9 @@ bool launchGame(Profile& profile, const LaunchRequest& req, std::string& error) 
             return false;
         }
         loader = kPatchLoader;
-    } else if (req.racersOn) {
-        error = "Turn off the racers in Mods to start the game unpatched.";
-        log::write("launch: unpatched start refused, racers are on");
-        return false;
-    } else if (error = fix::removeOldLoader(profile.paths.gameDir); !error.empty()) {
-        log::write("launch: unpatched start refused, the old d3d9.dll loader can't be removed");
+    } else if (error = restoreGame(profile.paths.gameDir); !error.empty()) {
+        // The added racers never change the game's files; only an older version's did.
+        log::write("launch: unpatched start refused, an older version's changes couldn't be undone");
         return false;
     }
     if (!saveProfile(profile)) {

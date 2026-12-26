@@ -137,8 +137,9 @@ void drawMain(Ctx& c) {
     AppState& st = c.st;
     backdrop(c);
 
-    if (st.banner) {
-        const char* text = "Recommended settings applied";
+    const bool banner = st.banner || st.fix.updated;
+    if (banner) {
+        const char* text = st.banner ? "Recommended settings applied" : "Updated to " TL_VERSION ". Settings kept";
         const float w = 18 + 20 + 10 + p.textWidth(Font::Medium, 16, text) + 18;
         const Rect b{v.right - w, 56, w, 40};
         p.box(b, col::White, col::OkEdge, 20, 1);
@@ -149,7 +150,7 @@ void drawMain(Ctx& c) {
     if (!st.error.empty() || !st.fix.error.empty()) {
         const std::string text = !st.error.empty() ? st.error : "The patch couldn't be installed. " + st.fix.error;
         const float w = std::min(50 + p.textWidth(Font::SemiBold, 16, text) + 20, v.contentW);
-        warnBox(c, {v.right - w, st.banner ? 112.0f : 56.0f, w, 52}, text);
+        warnBox(c, {v.right - w, banner ? 112.0f : 56.0f, w, 52}, text);
     }
 
     logo(c, v.left - 16, metric::TopPad + logoHeight(c) / 2, kLogoW);
@@ -250,18 +251,12 @@ void drawLaunchMenu(Ctx& c) {
         p.fill(r, col::HoverFill, 10);
     if (s.ring)
         p.ring(r, 10, -2);
-    // The game's own racer table lists the added racers, which only the patch can show.
-    const bool racers = st.racers.enabled || st.miku.enabled;
-    p.icon(Icon::PlayOutline, r.x + 18, r.cy() - 14, 28, racers ? col::Chevron : col::Blue, 1.9f);
-    p.text(Font::Display, 28, r.x + 64, r.y + 12, racers ? col::Muted : col::Navy, "Launch unpatched", 0, 32);
-    p.text(Font::Medium, 15, r.x + 64, r.y + 47, col::Muted,
-           racers ? "Turn off the racers in Mods first" : "No fixes or mods, for official online play", 0, 20);
+    p.icon(Icon::PlayOutline, r.x + 18, r.cy() - 14, 28, col::Blue, 1.9f);
+    p.text(Font::Display, 28, r.x + 64, r.y + 12, col::Navy, "Launch unpatched", 0, 32);
+    p.text(Font::Medium, 15, r.x + 64, r.y + 47, col::Muted, "No fixes or mods, for official online play", 0, 20);
     if (s.activated) {
         st.launchMenu = false;
-        if (racers)
-            st.page = Page::Mods;
-        else
-            st.requestUnpatched = true;
+        st.requestUnpatched = true;
     }
     // Back, or a click anywhere else, closes it.
     if (c.ui.input().back || (c.ui.input().mousePressed && !c.ui.hovering(menu)))
