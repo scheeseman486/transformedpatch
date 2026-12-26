@@ -244,18 +244,17 @@ else()
   message(STATUS "No LauncherArt.pak: building without it, and without the release zip")
 endif()
 
-# The release: Recommended-TransformedPatch-<version>.zip, extracted whole into the game folder, over an older version too.
+# The release: TransformedPatch-<version>.zip, extracted whole into the game folder, over an older version too.
 # Release builds make it every time, other builds on request (--target release_zip).
 # - Launcher.exe and LauncherArt.pak. The exe carries everything of the patch's own and installs it, so none of that is
 #   beside it here: TransformedFix.ini above all, which would overwrite the player's settings.
 # - dxvk/: DXVK, for Windows.
 # - upscalers/: AMD's FSR, unmodified. (Without its frame generation, which players aren't offered. Nvidia's DLSS is
 #   downloaded by the launcher.)
-# GitHub lists a release's downloads by name: the prefix puts the zip first.
 if(tl_have_pak)
   add_custom_target(artpak ALL DEPENDS "${tl_pak}")
   set(tl_pkg "${CMAKE_BINARY_DIR}/package")
-  set(tl_zip "${CMAKE_BINARY_DIR}/Recommended-TransformedPatch-${TL_VERSION}.zip")
+  set(tl_zip "${CMAKE_BINARY_DIR}/TransformedPatch-${TL_VERSION}.zip")
   set(tl_zip_files "$<TARGET_FILE_NAME:Launcher>" LauncherArt.pak dxvk/d3d9.dll dxvk/LICENSE.txt)
   set(tl_zip_from "${CMAKE_SOURCE_DIR}/licenses/DXVK.txt" "${TL_DXVK_D3D9}")
   set(tl_zip_copy
@@ -281,7 +280,7 @@ if(tl_have_pak)
     ${tl_zip_copy}
     COMMAND ${CMAKE_COMMAND} -E chdir "${tl_pkg}" ${CMAKE_COMMAND} -E tar cf "${tl_zip}" --format=zip -- ${tl_zip_files}
     DEPENDS Launcher "${tl_pak}" ${tl_zip_from}
-    COMMENT "Zipping Recommended-TransformedPatch-${TL_VERSION}.zip"
+    COMMENT "Zipping TransformedPatch-${TL_VERSION}.zip"
     VERBATIM)
   if(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
     add_custom_target(release_zip ALL DEPENDS "${tl_zip}")

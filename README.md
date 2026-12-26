@@ -146,7 +146,7 @@ cmake --build --preset release
 - `Launcher.exe`, with the fix built in, and `LauncherArt.pak` (copied from the repository);
 - `fix/`: the fix's loader and patch;
 - `upscaler/`: the FSR and DLSS program, if it was built;
-- the release zip, `Recommended-TransformedPatch-<version>.zip`.
+- the release zip, `TransformedPatch-<version>.zip`.
 
 The `debug` preset builds with symbols, and `--target release_zip` zips a debug build too.
 
