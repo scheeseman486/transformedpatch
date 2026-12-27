@@ -53,6 +53,8 @@ struct ControllerConfig {
     Guid oriSensor;                    // Windows 8 tilt sensors: always zero (off)
     Guid inclinometer;
     std::array<VirtualPad, 4> pads{};  // vgp_N: player N
+    VirtualPad keyboard;               // more of vgp_0: Player 1's keys, besides a pad. The game takes both, whichever is
+                                       // pressed or pushed further
 
     friend bool operator==(const ControllerConfig&, const ControllerConfig&) = default;
 };

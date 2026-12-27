@@ -172,6 +172,7 @@ void drawControls(Ctx& c) {
             const Rect bind{cx, cy, wide && identify ? (inner - 12) / 2 : inner, 50};
             if (button(c, makeId("bind", i), bind, "Bindings", i == 0 ? ButtonStyle::Primary : ButtonStyle::Light, 17)) {
                 st.bindingsPlayer = i;
+                st.bindingsKeys = st.steamPageFailed = false;
                 st.page = Page::Bindings;
             }
             if (i == 0)
@@ -188,7 +189,7 @@ void drawControls(Ctx& c) {
         }
         y += rowH + 24;
     }
-    y += 40 - 24;
+    y += wide ? 20 - 24 : 40 - 24;  // two rows of cards leave little room
 
     // Toggles.
     const float tw = (v.contentW - 24) / 2;
@@ -200,11 +201,20 @@ void drawControls(Ctx& c) {
         prof.prefsDirty = true;
         st.requestRebind = true;  // the player order changes
     }
-    const bool kb = switchRow(c, makeId("kbfallback"), {v.left + tw + 24, y, tw, 60}, "Keyboard fallback",
+    const bool kb = switchRow(c, makeId("kbfallback"), {v.left + tw + 24, y, tw, 60}, "Keyboard controls Player 1",
                               prof.prefs.keyboardFallback);
     if (kb != prof.prefs.keyboardFallback) {
         prof.prefs.keyboardFallback = kb;
         prof.prefsDirty = true;
+    }
+    y += 70;
+    // Its flicks and tilting come through Steam Input's sensors.
+    static const char* const kGyro[] = {"Off", "Flick for stunts", "Stunts + tilt steering"};
+    const int gyro = optionRow(c, makeId("gyro"), {v.left, y, v.contentW, 60}, "Gyro", kGyro, prof.patch.steamInput ? prof.patch.gyro : 0, 14,
+                               prof.patch.steamInput ? 0u : 6u);
+    if (prof.patch.steamInput && gyro != prof.patch.gyro) {
+        prof.patch.gyro = gyro;
+        prof.patchDirty = true;
     }
 
     static const Hint kHints[] = {{Btn::Dpad, "Navigate"}, {Btn::South, "Select"}, {Btn::West, "Identify"},

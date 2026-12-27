@@ -34,6 +34,8 @@ struct PadView {
     Guid instance;
     std::string model;  // custom bindings are kept per model: "054c:09cc"
     BindResult bind;
+    int steamSlot = -1;    // through Steam Input: the pad Steam makes of it
+    bool actions = false;  // on the game's own controls in Steam: those are changed there, and `bind` is automatic
     bool rebindable() const { return device >= 0 && sdlId != 0 && bind.layoutKnown; }
 };
 
@@ -95,6 +97,14 @@ struct AppState {
 
     Page page = Page::Main;
     int bindingsPlayer = 0;
+    bool bindingsKeys = false;  // Player 1's keys, with a controller there too
+    // What that player's pad has on each of steam::actions(), as Steam shows it. Empty until Steam has told.
+    struct SteamBinding {
+        std::string picture, name;  // a file on disk, and "Cross Button"; "" with nothing on it
+        friend bool operator==(const SteamBinding&, const SteamBinding&) = default;
+    };
+    std::vector<SteamBinding> steamBindings;
+    bool steamOn = false;  // Steam Input answers
     // Bindings: the channel waiting for a control on the player's pad, or -1.
     int listenChannel = -1;
     bool listenDigital = false;
@@ -120,6 +130,8 @@ struct AppState {
     bool requestQuit = false;
     bool requestWindowMode = false;  // prefs.windowed changed
     unsigned requestIdentify = 0;    // SDL joystick id to rumble
+    int requestSteamBindings = -1;   // open Steam's own page for the pad in this slot
+    bool steamPageFailed = false;    // it didn't open
     int requestOpenFolder = 0;       // 1 settings, 2 game, 3 the game's upscalers (made if missing)
     const wchar_t* requestOpenPage = nullptr;  // a web page, for the browser
     bool requestReset = false;

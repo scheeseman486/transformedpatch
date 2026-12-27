@@ -86,8 +86,16 @@ std::string shortNumber(float v) {
 
 constexpr std::string_view kSkipIntro[] = {"Off", "Allow", "Auto"};
 constexpr std::string_view kHdrOutput[] = {"Auto", "HDR10", "scRGB"};
+constexpr std::string_view kGyro[] = {"Off", "Stunts", "Steering"};
 
 } // namespace
+
+int gyroFromName(std::string_view name) {
+    for (int i = 0; i < 3; ++i)
+        if (same(trim(name), kGyro[i]))
+            return i;
+    return -1;
+}
 
 int skipIntroFromName(std::string_view name) {
     for (int i = 0; i < 3; ++i)
@@ -96,6 +104,7 @@ int skipIntroFromName(std::string_view name) {
     return -1;
 }
 
+std::string_view gyroName(int gyro) { return kGyro[gyro >= 0 && gyro < 3 ? gyro : 0]; }
 std::string_view skipIntroName(int skip) { return kSkipIntro[skip >= 0 && skip < 3 ? skip : 0]; }
 
 int hdrOutputFromName(std::string_view name) {
@@ -239,6 +248,9 @@ PatchSettings readPatchSettings(std::string_view text) {
     flag("Display", "ButtonIcons", s.buttonIcons);
     if (const auto v = value(text, "Startup", "SkipIntro"); v && skipIntroFromName(*v) >= 0)
         s.skipIntro = skipIntroFromName(*v);  // anything else: Allow, as the patch does
+    flag("Input", "SteamInput", s.steamInput);
+    if (const auto v = value(text, "Input", "Gyro"))
+        s.gyro = std::max(gyroFromName(*v), 0);
     if (const auto n = number(text, "HDR", "Enabled"))
         s.hdr = *n == 1;  // likewise
     if (const auto v = value(text, "HDR", "Output"))
@@ -275,6 +287,9 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     put("Display", "ButtonIcons", n(was.buttonIcons), n(now.buttonIcons));
     if (was.skipIntro != now.skipIntro)
         out = setIniValue(out, "Startup", "SkipIntro", skipIntroName(now.skipIntro));
+    put("Input", "SteamInput", n(was.steamInput), n(now.steamInput));
+    if (was.gyro != now.gyro)
+        out = setIniValue(out, "Input", "Gyro", gyroName(now.gyro));
     put("HDR", "Enabled", n(was.hdr), n(now.hdr));
     if (was.hdrOutput != now.hdrOutput)
         out = setIniValue(out, "HDR", "Output", hdrOutputName(now.hdrOutput));

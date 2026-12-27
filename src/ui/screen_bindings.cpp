@@ -6,6 +6,7 @@
 #include "ui/widgets.h"
 
 #include "core/players.h"
+#include "core/steam_layout.h"
 
 #include <SDL3/SDL_keyboard.h>
 
@@ -107,14 +108,14 @@ const Row kKeys[] = {
 };
 
 // The keyboard player's keys (docs/PLAN.md §6): Enter or a click waits for the next key,
-// Delete clears the row. Returns the height.
-float keyTable(Ctx& c, float x, float y, float w) {
+// Delete clears the row. Shows kKeys from `first` to before `last`. Returns the height.
+float keyTable(Ctx& c, std::size_t first, std::size_t last, float x, float y, float w) {
     const Painter& p = c.p;
     AppState& st = c.st;
     Profile& prof = *st.profile;
     CustomKeys custom = readCustomKeys(prof.ini);
     const VirtualPad kb = keyboardPad(custom);
-    const float h = kHeadH + static_cast<float>(std::size(kKeys)) * kRowH;
+    const float h = kHeadH + static_cast<float>(last - first) * kRowH;
     const Rect box{x, y, w, h};
     p.fill(box, col::White, 14);
     p.pushClip(box);
@@ -124,7 +125,7 @@ float keyTable(Ctx& c, float x, float y, float w) {
     p.text(Font::SemiBold, 15, cx, y, col::Subtle, "KEY", 0.1f, kHeadH);
     float ry = y + kHeadH;
     bool changed = false;
-    for (std::size_t r = 0; r < std::size(kKeys); ++r) {
+    for (std::size_t r = first; r < last; ++r) {
         const Row& row = kKeys[r];
         const Rect rr{x, ry, w, kRowH};
         p.fill({x, ry - 1, w, 1}, col::RowEdge);
@@ -159,13 +160,71 @@ float keyTable(Ctx& c, float x, float y, float w) {
     }
     p.popClip();
     p.border(box, col::RowEdge, 14, 1);
-    for (std::size_t r = 0; r < std::size(kKeys); ++r)
+    for (std::size_t r = first; r < last; ++r)
         if (c.ui.focus() == makeId("keys", static_cast<int>(r)) && c.ui.ringVisible())
-            p.ring({x, y + kHeadH + static_cast<float>(r) * kRowH, w, kRowH}, 4, 2);
+            p.ring({x, y + kHeadH + static_cast<float>(r - first) * kRowH, w, kRowH}, 4, 2);
     if (changed) {
         writeCustomKeys(prof.ini, custom);
         prof.prefsDirty = true;
     }
+    return h;
+}
+
+// The game's own controls in Steam: what's worth showing of steam::actions(), each with the others that do the same.
+struct SteamRow {
+    const char* label;
+    std::span<const char* const> actions;
+};
+constexpr const char *kSteer[] = {"steer"}, *kAccelerate[] = {"accelerate", "accelerate_full"}, *kDrift[] = {"drift", "drift_full"},
+                     *kFire[] = {"fire"}, *kTeam[] = {"team_weapon"}, *kRear[] = {"rear_view"},
+                     *kStunts[] = {"stunt", "roll_left", "roll_right", "flip_forward", "flip_back"}, *kPause[] = {"pause"},
+                     *kTalk[] = {"talk"}, *kCentre[] = {"centre_gyro"};
+constexpr const char *kMove[] = {"menu_move"}, *kSelect[] = {"menu_select"}, *kBack[] = {"menu_back"}, *kX[] = {"menu_x"},
+                     *kY[] = {"menu_y"}, *kPrevious[] = {"menu_lb"}, *kNext[] = {"menu_rb"}, *kView[] = {"menu_view"}, *kStart[] = {"menu_start"};
+const SteamRow kSteamRace[] = {
+    {"Steer and fly", kSteer}, {"Accelerate", kAccelerate}, {"Drift / Brake", kDrift}, {"Stunts", kStunts}, {"Fire", kFire},
+    {"Team weapon", kTeam}, {"Rear view", kRear}, {"Pause", kPause}, {"Push to talk", kTalk}, {"Centre the gyro", kCentre},
+};
+const SteamRow kSteamMenus[] = {
+    {"Move", kMove}, {"Select", kSelect}, {"Back", kBack}, {"Option X", kX}, {"Option Y", kY},
+    {"Previous", kPrevious}, {"Next", kNext}, {"View", kView}, {"Start", kStart},
+};
+
+// What Steam has on them, with its own pictures. Changed in Steam only. Returns the height.
+float steamTable(Ctx& c, PadFamily family, std::span<const SteamRow> rows, float x, float y, float w) {
+    const Painter& p = c.p;
+    const auto& bound = c.st.steamBindings;
+    const float h = kHeadH + static_cast<float>(rows.size()) * kRowH;
+    const Rect box{x, y, w, h};
+    p.fill(box, col::White, 14);
+    p.pushClip(box);
+    p.fill({x, y, w, kHeadH}, col::Row);
+    p.text(Font::SemiBold, 15, x + 18, y, col::Subtle, "ACTION", 0.1f, kHeadH);
+    const float cx = x + std::round(w * 0.42f);
+    p.text(Font::SemiBold, 15, cx, y, col::Subtle, "CONTROL", 0.1f, kHeadH);
+    float ry = y + kHeadH;
+    for (const SteamRow& row : rows) {
+        p.fill({x, ry - 1, w, 1}, col::RowEdge);
+        p.text(Font::Medium, 17, x + 18, ry, col::Navy, row.label, 0, kRowH);
+        float gx = cx;
+        for (const char* name : row.actions)
+            for (std::size_t i = 0; i < bound.size() && i < steam::actions().size(); ++i)
+                if (std::string_view(steam::actions()[i].name) == name && !bound[i].picture.empty() && gx < x + w - 60) {
+                    const steam::OwnMark mark = steam::ownMark(bound[i].picture);
+                    gx += 8 + (mark == steam::OwnMark::None ? drawSteamGlyph(p, bound[i].picture, gx, ry + kRowH / 2 - 21, 42)
+                                                            : drawGlyph(p, mark == steam::OwnMark::Start ? Btn::Menu : Btn::View, family, gx, ry + kRowH / 2 - 18, 36));
+                    const float tw = p.textWidth(Font::Medium, 16, bound[i].name);
+                    if (gx + tw < x + w - 18) {
+                        p.text(Font::Medium, 16, gx, ry, col::Ink2, bound[i].name, 0, kRowH);
+                        gx += tw + 20;
+                    }
+                }
+        if (gx == cx)
+            p.text(Font::Medium, 17, cx, ry, col::Chevron, "\xE2\x80\x94", 0, kRowH);
+        ry += kRowH;
+    }
+    p.popClip();
+    p.border(box, col::RowEdge, 14, 1);
     return h;
 }
 
@@ -324,23 +383,37 @@ void drawBindings(Ctx& c) {
     if ((pageHeader(c, title, false) || c.ui.input().back) && !listening)
         st.page = Page::Controls;
 
+    // Player 1 has the keyboard as well as a controller.
+    const bool both = pad && player == 0 && st.profile->prefs.keyboardFallback;
+    const bool keys = !pad || (both && st.bindingsKeys);
+    const auto otherButton = [&](float x, float y) {
+        const char* label = keys ? "Controller" : "Keyboard";
+        const Rect r{x, y, buttonWidth(c, label, 16, false, 24, 24), 52};
+        if (button(c, makeId("bindother"), r, label, ButtonStyle::Outline, 16) && !listening)
+            st.bindingsKeys = !st.bindingsKeys;
+        return r.r() + 12;
+    };
+
     // The device chip, right of the title.
     {
         std::string name = "Keyboard";
-        if (pad)
+        if (!keys)
             name = pad->sub.empty() ? pad->name : pad->name + " \xC2\xB7 " + pad->sub;
-        const float w = chipWidth(c, name, pad && pad->limited);
-        chip(c, {v.right - w, metric::TopPad + 36 - 20, w, 40}, player, name, pad && pad->limited, false);
+        const float w = chipWidth(c, name, !keys && pad->limited);
+        chip(c, {v.right - w, metric::TopPad + 36 - 20, w, 40}, player, name, !keys && pad->limited, false);
     }
 
     const float top = metric::TopPad + 72 + 36;
-    if (!pad) {  // the keyboard player (Keyboard fallback)
+    if (keys) {
         const float colW = std::round((v.contentW - 48) / 2);
         float y = top;
         p.text(Font::Medium, 17, v.left, y - 6, col::Muted, "Select an action, then press its key. Delete clears it.", 0, 24);
         y += 26;
         sectionHead(c, v.left, y, "RACE");
-        const float th = keyTable(c, v.left, y + 24 + 12, colW);
+        // Driving on the left, the rest on the right: one table would run under the hints.
+        constexpr std::size_t kDriving = 6;
+        const float tl = keyTable(c, 0, kDriving, v.left, y + 24 + 12, colW);
+        const float th = std::max(tl, keyTable(c, kDriving, std::size(kKeys), v.left + colW + 48, y + 24 + 12, colW));
         c.ui.setDefaultFocus(makeId("keys", 0));
         const float by = y + 24 + 12 + th + 28;
         const char* reset = "Reset to default";
@@ -349,10 +422,45 @@ void drawBindings(Ctx& c) {
             writeCustomKeys(st.profile->ini, {});
             st.profile->prefsDirty = true;
         }
-        const Rect r2{r1.r() + 12, by, buttonWidth(c, "Done", 16, false, 24, 24), 52};
+        const Rect r2{both ? otherButton(r1.r() + 12, by) : r1.r() + 12, by, buttonWidth(c, "Done", 16, false, 24, 24), 52};
         if (button(c, makeId("binddone"), r2, "Done", ButtonStyle::Primary, 16) && !listening)
             st.page = Page::Controls;
         static const Hint kHints[] = {{Btn::South, "Rebind"}, {Btn::East, "Back"}, {Btn::Menu, "Launch"}};
+        hintBar(c, kHints);
+        return;
+    }
+
+    // Steam's page for this pad, and what to do if it doesn't open.
+    const bool steamPad = st.steamOn && pad->steamSlot >= 0 && st.profile->patch.enabled && st.profile->patch.steamInput;
+    static const Btn kNorth = Btn::North;
+    const auto steamButton = [&](float x, float y, bool north) {
+        const char* label = "Change in Steam";
+        const Rect r{x, y, buttonWidth(c, label, 16, north, north ? 20.0f : 24.0f, north ? 20.0f : 24.0f), 52};
+        if ((button(c, makeId("bindsteam"), r, label, ButtonStyle::Outline, 16, north ? &kNorth : nullptr) || (north && c.ui.input().north)) && !listening)
+            st.requestSteamBindings = pad->steamSlot;
+        return r.r() + 12;
+    };
+    const char* const kFailed = "Steam's page didn't open. In Steam, it's the controller icon on the game's page.";
+
+    if (pad->actions) {  // on the game's own controls in Steam
+        const float colW = std::round((v.contentW - 48) / 2), x2 = v.left + colW + 48;
+        const char* line = st.steamPageFailed ? kFailed
+                           : st.steamBindings.empty() ? "Asking Steam\xE2\x80\xA6" : "Steam keeps these, for each controller.";
+        p.text(Font::Medium, 17, v.left, top - 6, st.steamPageFailed ? col::WarnText : col::Muted, line, 0, 24);
+        const float y = top + 26;
+        sectionHead(c, v.left, y, "RACE");
+        const float th = steamTable(c, pad->family, kSteamRace, v.left, y + 24 + 12, colW);
+        sectionHead(c, x2, y, "MENUS");
+        steamTable(c, pad->family, kSteamMenus, x2, y + 24 + 12, colW);
+        const float by = y + 24 + 12 + th + 28;
+        float bx = steamButton(v.left, by, true);
+        c.ui.setDefaultFocus(makeId("bindsteam"));
+        if (both)
+            bx = otherButton(bx, by);
+        const Rect done{bx, by, buttonWidth(c, "Done", 16, false, 24, 24), 52};
+        if (button(c, makeId("binddone"), done, "Done", ButtonStyle::Primary, 16))
+            st.page = Page::Controls;
+        static const Hint kHints[] = {{Btn::Dpad, "Navigate"}, {Btn::North, "Change in Steam"}, {Btn::East, "Back"}, {Btn::Menu, "Launch"}};
         hintBar(c, kHints);
         return;
     }
@@ -367,8 +475,11 @@ void drawBindings(Ctx& c) {
         why = "Unknown layout: these are an Xbox pad's controls.";
     else if (!pad->sdlId)
         why = "This controller can't be rebound here.";
+    else if (steamPad)
+        why = st.steamPageFailed ? kFailed
+                                 : "It has another layout in Steam, so it works as a gamepad. For the game's own controls, choose Transformed Patch's.";
     if (why) {
-        p.text(Font::Medium, 17, v.left, y - 6, col::Muted, why, 0, 24);
+        p.text(Font::Medium, 17, v.left, y - 6, why == kFailed ? col::WarnText : col::Muted, why, 0, 24);
         y += 26;
     }
 
@@ -382,7 +493,6 @@ void drawBindings(Ctx& c) {
     const float th = std::max(page.raceHeight(), page.menuTable(x2, y + 24 + 12, colW));
 
     const float by = y + 24 + 12 + th + 28;
-    static const Btn kNorth = Btn::North;
     const char* reset = "Reset to automatic";
     const bool canBind = pad->rebindable();
     float bx = v.left;
@@ -393,6 +503,10 @@ void drawBindings(Ctx& c) {
             page.reset();
         bx = r1.r() + 12;
     }
+    if (steamPad)
+        bx = steamButton(bx, by, false);
+    if (both)
+        bx = otherButton(bx, by);
     const Rect r2{bx, by, buttonWidth(c, "Done", 16, false, 24, 24), 52};
     if (button(c, makeId("binddone"), r2, "Done", ButtonStyle::Primary, 16) && !listening)
         st.page = Page::Controls;

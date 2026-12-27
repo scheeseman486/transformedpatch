@@ -103,8 +103,8 @@ void menuButton(Ctx& c, Rect r) {
 
 // How many of the Fixes page's settings are on.
 std::string fixesValue(const PatchSettings& p) {
-    const int on = p.fixTrackDecals + p.dpiAware + p.buttonIcons + (p.skipIntro != 0);
-    return on == 4 ? "All on" : on == 0 ? "All off" : std::to_string(on) + " of 4 on";
+    const int on = p.fixTrackDecals + p.steamInput + p.dpiAware + p.buttonIcons + (p.skipIntro != 0);
+    return on == 5 ? "All on" : on == 0 ? "All off" : std::to_string(on) + " of 5 on";
 }
 
 const char* modsValue(const AppState& st) {

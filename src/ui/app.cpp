@@ -2,6 +2,7 @@
 
 #include "app/dlss_download.h"
 #include "app/setup.h"
+#include "app/steam_controls.h"
 #include "core/players.h"
 #include "launch/game_launcher.h"
 #include "platform/controllers.h"
@@ -42,6 +43,7 @@ constexpr float kListenAxis = 0.6f;
 // already held when the launcher opened, and doesn't stop the countdown.
 constexpr Uint64 kOpenGrace = 250;  // ms
 constexpr float kStopAxis = 0.5f;   // a stick or trigger pushed past halfway, from its first reading
+constexpr Uint64 kSteamWait = 3000;   // ms a launch waits for Steam Input
 constexpr Uint64 kFrameMs = 16;     // longest sleep while something animates (V-Sync paces the frames)
 
 PadFamily familyOf(SDL_GamepadType t) {
@@ -80,6 +82,9 @@ struct PageSpec {
     bool counting = false;
     bool listening = false;
     int player = 0;
+    bool otherLayout = false;                            // "steamother": Steam Input with a layout that isn't ours
+    bool actions = false;                                // "steam": on the game's own controls in Steam
+    bool keyboard = false;                               // "keyboard": Player 1's keys, with a controller there
     RacersView::Stage racers = RacersView::Stage::None;  // "found", "import", "imported", "importfail"
     bool noRacers = false;                               // "noracers": as before an import
     RacersView::Stage miku = RacersView::Stage::None;    // "miku", "mikudone", "mikufail", "mikufiles"
@@ -111,6 +116,9 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "nintendo") ps.family = PadFamily::Nintendo;
         else if (t == "nintendosteam") ps.family = PadFamily::NintendoSteam;
         else if (t == "demo") ps.demo = true;
+        else if (t == "steam") ps.demo = ps.actions = true;
+        else if (t == "steamother") ps.demo = ps.otherLayout = true;
+        else if (t == "keyboard") ps.keyboard = true;
         else if (t == "rtx") ps.rtx = true;
         else if (t == "hdr") ps.hdr = true;
         else if (t == "hdrother") ps.hdr = ps.hdrOther = true;
@@ -143,7 +151,7 @@ PageSpec parsePageSpec(const std::string& spec) {
 
 // Sample controllers for screenshots: a DualSense through Steam Input, an Xbox pad, an
 // Xbox-style pad that misses the XInput path, and a DS4 on DirectInput.
-std::vector<PadView> demoPads(const Ini& ini, const std::string& db) {
+std::vector<PadView> demoPads(const Ini& ini, const std::string& db, unsigned actions) {
     ControllerScan scan;
     scan.directInputOk = scan.wmiOk = true;
     scan.steamSlots = {SteamVirtualPad{0, "DualSense", 0x054c, 0x0ce6, "ps5"}};
@@ -175,12 +183,34 @@ std::vector<PadView> demoPads(const Ini& ini, const std::string& db) {
                                      {3, 0x0079, 0x181c, "USB Gamepad", PadFamily::Xbox, false},
                                      {4, 0x054c, 0x09cc, "PS4 Controller", PadFamily::PlayStation4, false}};
     // The generic pad keeps an unknown layout: only the DS4 gets the database.
-    std::vector<PadView> views = buildPadViews(&scan, sdl, 0, ini, db);
+    std::vector<PadView> views = buildPadViews(&scan, sdl, 0, ini, db, actions);
     const std::vector<PadView> unknown = buildPadViews(&scan, sdl, 0, ini, "");
     for (std::size_t i = 0; i < views.size(); ++i)
         if (views[i].name == "USB Gamepad")
             views[i] = unknown[i];
     return views;
+}
+
+// What Steam says a DualSense has on the game's own controls. Its pictures come from TL_STEAM_ART, Steam's folder of them, if set.
+std::vector<AppState::SteamBinding> demoBindings() {
+    static const struct { const char *action, *picture, *name; } kSome[] = {
+        {"steer", "shared_lstick", "Left Stick"}, {"stunt", "shared_rstick", "Right Stick"},
+        {"accelerate", "ps5_r2", "R2"}, {"drift", "ps5_l2", "L2"}, {"accelerate_full", "ps5_r1", "R1"},
+        {"fire", "ps_color_button_x", "Cross"}, {"team_weapon", "ps_color_button_triangle", "Triangle"},
+        {"rear_view", "ps_color_button_square", "Square"}, {"pause", "ps5_button_options", "Options"},
+        {"menu_move", "shared_lstick", "Left Stick"}, {"menu_select", "ps_color_button_x", "Cross"},
+        {"menu_back", "ps_color_button_circle", "Circle"}, {"menu_x", "ps_color_button_square", "Square"},
+        {"menu_y", "ps_color_button_triangle", "Triangle"}, {"menu_lb", "ps5_l1", "L1"}, {"menu_rb", "ps5_r1", "R1"},
+        {"menu_start", "ps5_button_options", "Options"}, {"menu_view", "ps5_button_create", "Create"}};
+    const std::string art = win::u8(win::envVar(L"TL_STEAM_ART"));
+    std::vector<AppState::SteamBinding> out;
+    for (const steam::Action& a : steam::actions()) {
+        out.emplace_back();
+        for (const auto& s : kSome)
+            if (std::string_view(s.action) == a.name)
+                out.back() = {art + "\\" + s.picture + "_md.png", s.name};
+    }
+    return out;
 }
 
 class App {
@@ -224,6 +254,9 @@ private:
     void refreshOnlineCode();
     void refreshUpscalers();
     void installFix();
+    void updateSteam();
+    unsigned steamActions() const;
+    void readSteamBindings();
     void lookForImage();
     void chooseImage();
     void chooseMikuFile(int which);
@@ -264,6 +297,13 @@ private:
     Uint64 scanDue_ = 0;  // when the next scan starts; 0: none due
     bool launchWaiting_ = false;  // Launch waits for the scan in flight, or for the patch's files
     bool launchUnpatched_ = false;  // which launch that is
+    // The game's own controls in Steam (docs/INPUT.md). Started on the worker.
+    SteamControls steam_;
+    enum class SteamState { Off, Starting, Ready } steamState_ = SteamState::Off;
+    Uint64 steamDue_ = 0;            // when to ask Steam next
+    unsigned steamActions_ = 0;      // the slots whose pads the last rebuildPads took to be on them
+    int steamShown_ = -1;            // how many of them the log has
+    Uint64 launchForSteam_ = 0;      // Launch waits for Steam to say which pads are, until then at most
     Uint64 listenUntil_ = 0;
     // Auto launch.
     Uint64 countdownStart_ = 0, countdownMs_ = 0;
@@ -708,7 +748,7 @@ void App::rebuildPads() {
     }
     const unsigned launching = prof_.prefs.launchingPadIsPlayer1 ? lastPad_ : 0;
     st_.pads = buildPadViews(scanned_ ? &scan_ : nullptr, sdl, launching, prof_.ini,
-                             controllerDatabase(prof_.paths.exeDir));
+                             controllerDatabase(prof_.paths.exeDir), steamActions_ = steamActions());
     st_.steamInput = std::any_of(st_.pads.begin(), st_.pads.end(), [](const PadView& p) { return p.sub == "Steam Input"; });
     if (st_.bindingsPlayer >= static_cast<int>(std::max<std::size_t>(st_.pads.size(), 1)))
         st_.bindingsPlayer = 0;
@@ -787,8 +827,8 @@ bool App::listenEvent(const SDL_Event& e) {
     if (st_.listenChannel < 0)
         return false;
     const auto player = static_cast<std::size_t>(st_.bindingsPlayer);
-    if (player >= st_.pads.size())
-        return listenKeyEvent(e);  // the keyboard player
+    if (player >= st_.pads.size() || (player == 0 && st_.bindingsKeys))
+        return listenKeyEvent(e);  // the keyboard
     const unsigned pad = st_.pads[player].sdlId;
     switch (e.type) {
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
@@ -915,6 +955,71 @@ void App::finishListen(std::optional<Source> src) {
     log::write("binding: %s %s channel %d = %s", model.c_str(), digital ? "digital" : "analogue", channel,
                sourceText(*src).c_str());
     rebuildPads();
+}
+
+// The slots whose pads are on the game's own controls in Steam, or 0 if the game is to start without those.
+unsigned App::steamActions() const {
+    if (!prof_.patch.enabled || !prof_.patch.steamInput || launchUnpatched_ || steamState_ == SteamState::Off)
+        return 0;
+    unsigned out = 0;
+    for (int slot = 0; slot < 4; ++slot)
+        out |= static_cast<unsigned>(steamState_ == SteamState::Starting || steam_.ours(slot)) << slot;
+    return out;
+}
+
+void App::updateSteam() {
+    const Uint64 now = SDL_GetTicks();
+    if (steamState_ == SteamState::Off && prof_.patch.enabled && prof_.patch.steamInput && !launched_) {
+        steamState_ = SteamState::Starting;
+        worker_.post([this] {
+            steam_.start(prof_.paths);
+            worker_.toMain([this] {
+                steamState_ = SteamState::Ready;
+                steamDue_ = SDL_GetTicks();
+            });
+        });
+        return;
+    }
+    if (launchForSteam_ && now >= launchForSteam_) {
+        log::write("Steam Input: no answer yet, launching");
+        st_.requestLaunch = true;
+    }
+    if (steamState_ != SteamState::Ready || (steamDue_ && now < steamDue_))
+        return;
+    st_.steamOn = steam_.on();
+    if (steam_.on())
+        steam_.update();
+    const bool settled = steam_.settled();
+    steamDue_ = !steam_.on() ? 0 : now + (settled ? 500 : 100);
+    if (steamActions() != steamActions_)
+        rebuildPads();
+    if (int n = 0; settled && steam_.on()) {
+        for (int slot = 0; slot < 4; ++slot)
+            n += steam_.ours(slot);
+        if (n != steamShown_)
+            log::write("Steam Input: %d controller(s) on the game's own controls", n);
+        steamShown_ = n;
+    }
+    if (steam_.on())
+        readSteamBindings();
+    if (launchForSteam_ && settled)
+        st_.requestLaunch = true;
+}
+
+void App::readSteamBindings() {
+    std::vector<AppState::SteamBinding> now;
+    const auto player = static_cast<std::size_t>(st_.bindingsPlayer);
+    const steam::Controller* c = st_.page == Page::Bindings && player < st_.pads.size() && st_.pads[player].actions
+                                     ? steam_.pad(st_.pads[player].steamSlot) : nullptr;
+    if (c && c->ours)
+        for (const steam::Action& a : steam::actions()) {
+            const int origin = steam_.client().origin(*c, a);
+            now.push_back({steam_.client().glyph(origin, steam::Client::Style::Dark), steam_.client().originName(origin)});
+        }
+    if (now != st_.steamBindings) {
+        st_.steamBindings = std::move(now);
+        redraw_ = 2;
+    }
 }
 
 void App::startCountdown() {
@@ -1189,6 +1294,10 @@ void App::pollEvents(bool wait) {
             until(listenUntil_);
         if (st_.counting)
             until(now + kFrameMs);  // the countdown moves without any input
+        if (steamDue_)
+            until(steamDue_);
+        if (launchForSteam_)
+            until(launchForSteam_);
         if (importThread_)
             until(now + 2 * kFrameMs);  // the import's progress bar
         if (SDL_WaitEventTimeout(&e, timeout)) {
@@ -1385,6 +1494,16 @@ void App::launch(bool unpatched) {
         return;
     }
     rebuildPads();
+    // Steam has to say which pads are on the game's own controls: bindings made here don't apply to those.
+    if (!unpatched && (steamState_ == SteamState::Starting ||
+                       (steamState_ == SteamState::Ready && !steam_.settled() && hasCustomBindings(st_.pads, prof_.ini)))) {
+        const Uint64 now = SDL_GetTicks();
+        if (!launchForSteam_)
+            launchForSteam_ = now + kSteamWait;
+        if (now < launchForSteam_)
+            return;
+    }
+    launchForSteam_ = 0;
     st_.counting = false;
     LaunchRequest req;
     req.gameArgs = opts_.gameArgs;
@@ -1400,11 +1519,17 @@ void App::launch(bool unpatched) {
     // The game gets the screen to itself: no window, no GPU context left behind.
     SDL_HideWindow(window_);
     std::string error;
+    if (steamState_ == SteamState::Ready) {  // the game's turn
+        steam_.stop();
+        steamState_ = SteamState::Off;
+        steamDue_ = 0;
+    }
     if (launchGame(prof_, req, error)) {
         launched_ = true;
         running_ = false;
         return;
     }
+    launchUnpatched_ = false;
     log::write("launch failed: %s", error.c_str());
     st_.error = error;
     st_.page = Page::Main;  // which shows it
@@ -1443,6 +1568,13 @@ void App::applyRequests() {
     if (st_.requestRebind) {
         st_.requestRebind = false;
         rebuildPads();
+    }
+    if (st_.requestSteamBindings >= 0) {
+        const steam::Controller* c = steam_.on() ? steam_.pad(st_.requestSteamBindings) : nullptr;
+        st_.steamPageFailed = !c || !steam_.client().showBindings(*c);
+        log::write("Steam's controller page: %s", st_.steamPageFailed ? "didn't open" : "open");
+        st_.requestSteamBindings = -1;
+        redraw_ = 2;
     }
     if (st_.listenChannel >= 0 && !listenUntil_)
         listenUntil_ = SDL_GetTicks() + kListenTimeout;
@@ -1588,13 +1720,17 @@ int App::screenshot() {
     mode_ = ps.mode;
     st_.glyphs = ps.family;
     if (ps.demo) {
-        st_.pads = demoPads(prof_.ini, controllerDatabase(prof_.paths.exeDir));
+        st_.pads = demoPads(prof_.ini, controllerDatabase(prof_.paths.exeDir), ps.actions ? 1 : 0);
+        st_.steamOn = ps.actions || ps.otherLayout;
+        if (ps.actions)
+            st_.steamBindings = demoBindings();
         st_.padsReady = true;
         st_.steamInput = true;
         st_.glyphs = st_.pads[0].family = ps.family;
         st_.glyphDevice = st_.pads[0].name + " \xC2\xB7 P1";
     }
     st_.bindingsPlayer = ps.player;
+    st_.bindingsKeys = ps.keyboard;
     if (ps.listening) {
         st_.listenChannel = action::Accelerate;
         st_.listenDigital = false;
@@ -1708,6 +1844,7 @@ int App::run() {
         if (listenUntil_ && now >= listenUntil_)
             finishListen(std::nullopt);
         updateCountdown();
+        updateSteam();
         if (import_) {
             const int pct = static_cast<int>(import_->progress.done.load() * 100);
             if (pct != importShown_) {

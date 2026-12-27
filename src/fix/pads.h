@@ -8,6 +8,7 @@ enum class Input { None, Keyboard, Pad };
 struct Player {
     Input input = Input::None;
     tl::PadFamily family = tl::PadFamily::Xbox;  // for a pad
+    int slot = -1;                               // and its number to XInput, or -1
 };
 
 // Once a frame, on the game's own thread. Looks at the players' devices, and logs each change.
@@ -17,5 +18,7 @@ void update(void (*log)(const char*, ...));
 Player player(int i);
 // The player the menus follow: whoever pressed start first, else player 1.
 Player lead();
+// The XInput number of the pad that a player drives with, or -1. Player 1 can have the keyboard as well.
+int raceSlot(int player);
 
 } // namespace pads

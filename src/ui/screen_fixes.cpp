@@ -29,6 +29,8 @@ void drawFixes(Ctx& c) {
                                  "Fix incorrect scorch marks appearing in Rogue's Landing Lap 1", p.fixTrackDecals);
     c.ui.setDefaultFocus(makeId("trackdecals"));
     y += 70;
+    p.steamInput = switchRow(c, makeId("steaminput"), {x, y, w, 60}, "Steam Input support", p.steamInput);
+    y += 70;
     p.dpiAware = switchRow(c, makeId("dpi"), {x, y, w, 60}, "Ignore Windows scaling", p.dpiAware);
     y += 70;
     p.buttonIcons = switchRow(c, makeId("icons"), {x, y, w, 60}, "Match controller glyphs to Player 1's controller", p.buttonIcons);

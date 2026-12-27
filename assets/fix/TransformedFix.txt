@@ -22,6 +22,13 @@ Files
 Frame rate
   Physics and car handling keep their normal speed above 60.
 
+Controllers
+  With Steam Input on, the game has its own controls in Steam, and shows your controller's buttons. Change them
+  from Transformed Launcher's Controls page or on the game's page in Steam. If you chose another layout for the
+  game in Steam, that one stays: pick Transformed Patch's there to use the new controls.
+  Gyro is off by default. It is on the Controls page: flick the controller for stunts, or also steer by tilting.
+  The keyboard works for Player 1 as well, together with a controller.
+
 HDR
   Off by default. Turn it on and set the brightness in the game, under Options or the pause menu's Options,
   in Display Options. Needs an HDR display.

@@ -1,6 +1,7 @@
 #include "ui/glyphs.h"
 
 #include "assets/embedded.h"
+#include "platform/picture_file.h"
 #include "ui/art.h"
 
 #include <SDL3/SDL.h>
@@ -106,6 +107,38 @@ SDL_Texture* GlyphImages::get(const char* name, int pxW, int pxH) {
     return it->second = px.empty() ? nullptr : premultipliedTexture(renderer_, pxW, pxH, px);
 }
 
+SDL_Texture* GlyphImages::fromFile(const std::string& path, int px) {
+    const auto [it, isNew] = textures_.try_emplace({path, px}, nullptr);
+    if (!isNew)
+        return it->second;
+    const PictureFile pic = readPicture(path);
+    if (!pic.w || px < 1)
+        return nullptr;
+    // Each pixel is the average of what it covers, weighed by how solid that is.
+    std::string out(static_cast<std::size_t>(px) * static_cast<std::size_t>(px) * 4, '\0');
+    const float kx = static_cast<float>(pic.w) / static_cast<float>(px), ky = static_cast<float>(pic.h) / static_cast<float>(px);
+    for (int y = 0; y < px; ++y)
+        for (int x = 0; x < px; ++x) {
+            const float x0 = static_cast<float>(x) * kx, x1 = x0 + kx, y0 = static_cast<float>(y) * ky, y1 = y0 + ky;
+            float sum[4] = {}, area = 0;
+            for (int j = static_cast<int>(y0); j < pic.h && static_cast<float>(j) < y1; ++j)
+                for (int i = static_cast<int>(x0); i < pic.w && static_cast<float>(i) < x1; ++i) {
+                    const float cover = (std::min(x1, static_cast<float>(i + 1)) - std::max(x0, static_cast<float>(i))) *
+                                        (std::min(y1, static_cast<float>(j + 1)) - std::max(y0, static_cast<float>(j)));
+                    const std::uint8_t* s = &pic.bgra[(static_cast<std::size_t>(j) * static_cast<std::size_t>(pic.w) + static_cast<std::size_t>(i)) * 4];
+                    const float a = cover * s[3] / 255;
+                    for (int k = 0; k < 3; ++k)
+                        sum[k] += a * s[k];
+                    sum[3] += a * 255;
+                    area += cover;
+                }
+            char* d = &out[(static_cast<std::size_t>(y) * static_cast<std::size_t>(px) + static_cast<std::size_t>(x)) * 4];
+            for (int k = 0; k < 4 && area > 0; ++k)
+                d[k == 0 ? 2 : k == 2 ? 0 : k] = static_cast<char>(static_cast<std::uint8_t>(sum[k] / area + 0.5f));
+        }
+    return it->second = premultipliedTexture(renderer_, px, px, out);
+}
+
 float glyphWidth(const Painter& p, Btn b, PadFamily f, float height) {
     if (isPlayStation(f))
         return pictureOf(b, f).width * height / 40;
@@ -125,6 +158,13 @@ float drawKey(const Painter& p, const std::string& label, float x, float y, floa
     p.fill({x, y, w, h}, col::GlyphBg, 10 * k);
     p.textIn({x, y, w, h}, Font::Bold, size, col::GlyphInk, label, 0.5f, 0.04f);
     return w;
+}
+
+float drawSteamGlyph(const Painter& p, const std::string& path, float x, float y, float h) {
+    const int px = std::max(1, static_cast<int>(std::lround(p.px(h))));
+    if (p.glyphs())
+        p.imageAt(p.glyphs()->fromFile(path, px), x, y, px, px);
+    return h;
 }
 
 float drawGlyph(const Painter& p, Btn b, PadFamily f, float x, float y, float h) {

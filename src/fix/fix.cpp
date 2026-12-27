@@ -26,6 +26,7 @@
 #include "online_play.h"
 #include "overlay.h"
 #include "pad_icons.h"
+#include "controls.h"
 #include "pads.h"
 #include "scaled.h"
 #include "shaders.h"
@@ -1598,6 +1599,7 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
     overlay::want(upscale::generates());
     if (!g_unpatched) {
         pads::update(logf);
+        controls::update();
         if (cfg.padIcons) pad_icons::update();
         checkOnline();
     }
@@ -1952,6 +1954,11 @@ void patchCode() {
     }
     logf("skipping the intro: %s, %s", std::string(tl::skipIntroName(cfg.skipIntro)).c_str(),
          intro::install(intro::Skip(cfg.skipIntro), {poke, hookCall, redirect}, logf, cfg.trace) ? "ok" : "INCOMPLETE");
+    if (iniInt(L"Input", L"SteamInput", 1)) {
+        const int gyro = std::max(tl::gyroFromName(iniWord(L"Input", L"Gyro")), 0);
+        const bool ok = controls::install({poke, hookCall}, controls::Gyro(gyro), (std::wstring(g_dir) + L"TransformedPatch\\SteamInput").c_str(), logf, cfg.trace);
+        logf("controls: gyro %s, %s", std::string(tl::gyroName(gyro)).c_str(), ok ? "ok" : "INCOMPLETE");
+    }
     if (!iniInt(L"Debug", L"OwnMenus", 0)) logf("display options: %s", display_page::install({hdrOffered, displayNow, displayApply, displayKeep}, poke) ? "ok" : "unexpected code, left out");
     if (!iniInt(L"Debug", L"OwnBrightness", 0)) patchBrightness();
     if (cfg.motion) motion::want(motion::install({poke, hookCall}, logf));
