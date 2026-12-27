@@ -163,6 +163,7 @@ std::string better(const std::string& file, icons::Role role) {
 
 // Asks Steam what player 1's controller has on each icon's action. The player can change that at any time.
 void ask(const tl::steam::Controller& c, Set family) {
+    if (c.away) return;
     static struct { std::uint64_t controller; Set family; int origin[icons::kRoles]; } was[2];
     static DWORD asked;
     if (was[0].controller == c.handle && was[0].family == family && GetTickCount() - asked < 500) return;

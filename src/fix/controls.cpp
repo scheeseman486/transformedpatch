@@ -82,7 +82,7 @@ void readTilt(float seconds) {
         if (!c || c->handle != t.controller) t = {};
         tl::steam::Motion m;
         if (!c || !g_steam.motion(*c, m)) {
-            t = {};
+            if (!c || !c->away) t = {};
             continue;
         }
         t.controller = c->handle;
@@ -93,7 +93,7 @@ void readTilt(float seconds) {
             t.flickEnd = now() + 0.15;
             if (g_trace) g_log("player %d: flick %d, at %.0f and %.0f degrees a second", i + 1, int(flick), t.pose.rollSpeed, t.pose.pitchSpeed);
         }
-        const bool held = c->ours && centre && g_steam.down(*c, *centre);
+        const bool held = c->away ? t.held : c->ours && centre && g_steam.down(*c, *centre);
         if (held && !t.held) t.centre = true;
         t.held = held;
     }
@@ -220,7 +220,7 @@ DWORD WINAPI getState(DWORD slot, XINPUT_STATE* s) {
     const Controller* c = controllerIn(int(slot));
     if (!c) return result;
     // Our layouts can still have an Xbox button on something, if the player wants that: both count.
-    const tl::steam::Pad pad = g_steam.pad(*c, g_set);
+    const tl::steam::Pad& pad = c->pad;
     XINPUT_GAMEPAD& g = s->Gamepad;
     auto stronger = [](SHORT& to, SHORT v) { if (std::abs(int(v)) > std::abs(int(to))) to = v; };
     g.wButtons |= pad.buttons;

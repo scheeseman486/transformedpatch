@@ -14,6 +14,10 @@ struct Controller {
     int type = 0;       // Steam's ESteamInputType
     int slot = -1;      // of the ordinary pad Steam makes for it, or -1
     bool ours = false;  // on a layout made of our actions, whoever made it. Otherwise it's an ordinary pad to the game
+    bool away = false;  // ours, but in a gap: Steam has nothing to say about it, and `pad` is from before
+    Set set = Set::Gamepad;
+    Pad pad;            // what its actions of that set come to
+    Gap gap;
 };
 
 // Gravity's pull and the turning speed as the sensors have them: x to the right, y away from the player, z up through the face.
@@ -31,13 +35,12 @@ public:
     // Why open() failed: only that Steam's interfaces weren't up. It can be asked again.
     bool notYet() const { return notYet_; }
 
-    // Once a frame: reads every controller, and has those on our layouts use this set.
+    // Once a frame: reads every controller, and has those on our layouts use this set. Short gaps are bridged (Gap).
     void frame(Set set);
     int count() const { return count_; }
     const Controller& at(int i) const { return found_[i]; }
     const Controller* inSlot(int slot) const;
 
-    Pad pad(const Controller& c, Set set) const;
     bool down(const Controller& c, const Action& a) const;
     // False without motion sensors.
     bool motion(const Controller& c, Motion& m) const;
@@ -55,6 +58,7 @@ public:
 private:
     template <class R, class... A> R call(int slot, A... a) const;
     void resolve();
+    Pad read(std::uint64_t controller, Set set) const;
     static constexpr int kMax = 16, kActions = 64;
     bool notYet_ = false;
     void* self_ = nullptr;

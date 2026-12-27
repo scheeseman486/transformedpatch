@@ -55,6 +55,20 @@ struct Value {
 // Adds an action to the pad. Several can share a part: the strongest counts.
 void put(Pad& pad, const Action& a, const Value& v);
 
+// Now and then Steam has a controller on no layout at all for a moment, mid-game: 46 ms at most, seen with a PlayStation 4's.
+// Taken at its word, whatever is held down would come up and go down again. So it only counts once it has lasted.
+class Gap {
+public:
+    static constexpr std::uint32_t kLongest = 250; // ms
+    // Each time Steam is asked: whether the controller is on a layout of ours now. True while this is such a gap. It's timed
+    // from the first miss, as the launcher asks only twice a second.
+    bool bridge(bool ours, std::uint32_t ms);
+
+private:
+    bool was_ = false, missing_ = false;
+    std::uint32_t since_ = 0;
+};
+
 // The files, in one folder: the manifest, to be given to Steam, and a layout for each kind of controller.
 struct File {
     std::string name, text;

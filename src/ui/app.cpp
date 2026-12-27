@@ -1011,6 +1011,8 @@ void App::readSteamBindings() {
     const auto player = static_cast<std::size_t>(st_.bindingsPlayer);
     const steam::Controller* c = st_.page == Page::Bindings && player < st_.pads.size() && st_.pads[player].actions
                                      ? steam_.pad(st_.pads[player].steamSlot) : nullptr;
+    if (c && c->away)
+        return;
     if (c && c->ours)
         for (const steam::Action& a : steam::actions()) {
             const int origin = steam_.client().origin(*c, a);

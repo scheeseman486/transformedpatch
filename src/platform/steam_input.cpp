@@ -2,6 +2,7 @@
 
 #include "platform/win.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace tl::steam {
@@ -113,15 +114,29 @@ void Client::frame(Set set) {
     resolve();
     std::uint64_t handles[kMax] = {};
     const int n = call<int>(kGetControllers, handles);
+    Controller was[kMax];
+    std::copy_n(found_, count_, was);
+    const Controller* const end = was + count_;
     count_ = n < 0 ? 0 : n > kMax ? kMax : n;
+    const DWORD now = GetTickCount();
     for (int i = 0; i < count_; ++i) {
-        Controller& c = found_[i];
         const std::uint64_t h = handles[i];
-        c = {h, call<int>(kInputType, h), call<int>(kGamepadIndex, h), false};
+        const Controller* const old = std::find_if(static_cast<const Controller*>(was), end, [&](const Controller& c) { return c.handle == h; });
+        Controller c = old != end ? *old : Controller{};
+        c.handle = h;
+        c.type = call<int>(kInputType, h);
+        c.slot = call<int>(kGamepadIndex, h);
         int major = 0, minor = 0;
-        c.ours = call<bool>(kRevisionOf, h, &major, &minor) && major == kRevision && sets_[static_cast<int>(set)];
-        if (c.ours)
+        const bool on = call<bool>(kRevisionOf, h, &major, &minor) && major == kRevision && sets_[static_cast<int>(set)];
+        c.away = c.gap.bridge(on, now);
+        c.ours = on || c.away;
+        if (on) {
             call<void>(kActivateSet, h, sets_[static_cast<int>(set)]);
+            c.pad = read(h, set);
+        } else if (!c.away || c.set != set)
+            c.pad = {};  // what was held for other actions means something else now
+        c.set = set;
+        found_[i] = c;
     }
 }
 
@@ -132,7 +147,7 @@ const Controller* Client::inSlot(int slot) const {
     return nullptr;
 }
 
-Pad Client::pad(const Controller& c, Set set) const {
+Pad Client::read(std::uint64_t controller, Set set) const {
     Pad out;
     int i = 0;
     for (const Action& a : actions()) {
@@ -142,11 +157,11 @@ Pad Client::pad(const Controller& c, Set set) const {
         Value v;
         if (a.kind == Kind::Button) {
             ButtonData d{};
-            call<ButtonData*>(kButtonData, &d, c.handle, h);
+            call<ButtonData*>(kButtonData, &d, controller, h);
             v.down = d.active && d.down;
         } else {
             AnalogData d{};
-            call<AnalogData*>(kAnalogData, &d, c.handle, h);
+            call<AnalogData*>(kAnalogData, &d, controller, h);
             if (d.active)
                 v.x = d.x, v.y = d.y;
         }

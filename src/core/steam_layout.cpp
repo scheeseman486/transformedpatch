@@ -292,6 +292,18 @@ const char* setName(Set s) {
 
 std::span<const Action> actions() { return kActions; }
 
+bool Gap::bridge(bool ours, std::uint32_t ms) {
+    if (ours || !was_) {
+        was_ = ours;
+        missing_ = false;
+        return false;
+    }
+    if (!missing_)
+        since_ = ms;
+    missing_ = true;
+    return was_ = ms - since_ < kLongest;
+}
+
 void put(Pad& pad, const Action& a, const Value& v) {
     auto trigger = [&](std::uint8_t& at) {
         const float x = a.kind == Button ? (v.down ? 1.f : 0.f) : v.x < 0 ? 0 : v.x > 1 ? 1 : v.x;
