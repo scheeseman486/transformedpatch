@@ -5,11 +5,11 @@
 
 namespace table_changes {
 
-std::vector<Change> read(const std::wstring& gameDir) {
+std::vector<Change> read(const std::wstring& gameDir, const std::wstring& racersIni) {
     std::vector<Change> all;
     std::vector<wchar_t> text(1 << 14);
     // Each line is "2138703=222,223": where, what's there, what it becomes.
-    const DWORD n = GetPrivateProfileSectionW(L"GameData.M00", text.data(), static_cast<DWORD>(text.size()), (gameDir + kFile).c_str());
+    const DWORD n = GetPrivateProfileSectionW(L"GameData.M00", text.data(), static_cast<DWORD>(text.size()), racersIni.c_str());
     for (const wchar_t* line = text.data(); n && *line; line += wcslen(line) + 1) {
         unsigned at = 0, was = 0, now = 0;
         if (swscanf(line, L"%u=%u,%u", &at, &was, &now) != 3 || was > 255 || now > 255) return {};

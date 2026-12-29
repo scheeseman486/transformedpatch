@@ -46,20 +46,21 @@ double sinceStartMs() {
     return static_cast<double>(ticks(now) - ticks(created)) / 10000.0;  // 100 ns units
 }
 
-void open(const std::wstring& path) {
+bool open(const std::wstring& path) {
     Guard lock;
     if (gFile)
-        return;
+        return true;
     const std::wstring prev = path.substr(0, path.size() - 4) + L".prev.log";
     MoveFileExW(path.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
     gFile = create(path);
     if (!gFile)
-        return;
+        return false;
     SYSTEMTIME t;
     GetLocalTime(&t);
     std::fprintf(gFile, "Transformed Launcher %s, %04u-%02u-%02u %02u:%02u:%02u%s\r\n", TL_VERSION, t.wYear, t.wMonth,
                  t.wDay, t.wHour, t.wMinute, t.wSecond, win::isWine() ? ", under Wine" : "");
     std::fflush(gFile);
+    return true;
 }
 
 void write(const char* fmt, ...) {

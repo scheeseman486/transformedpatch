@@ -11,7 +11,7 @@ foreach(f main device vk fsr dlss msvc)
   set(o "${CMAKE_BINARY_DIR}/upscaler/${f}.o")
   add_custom_command(OUTPUT "${o}"
     COMMAND "${TL_CXX64}" ${up_flags} -c "${up}/${f}.cpp" -o "${o}"
-    DEPENDS "${up}/${f}.cpp" "${up}/vk.h" "${up}/link.h" "${up}/vendor.h" "${up}/device.h"
+    DEPENDS "${up}/${f}.cpp" "${up}/vk.h" "${up}/link.h" "${up}/vendor.h" "${up}/device.h" "${CMAKE_SOURCE_DIR}/src/fix/user_folder.h"
     COMMENT "Compiling ${f}.cpp for 64-bit"
     VERBATIM)
   list(APPEND up_objects "${o}")

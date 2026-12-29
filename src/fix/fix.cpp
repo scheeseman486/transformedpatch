@@ -58,7 +58,7 @@ struct Config {
 } cfg;
 constexpr upscale::Method kMethods[] = {upscale::Method::None, upscale::Method::Fsr, upscale::Method::Dlss, upscale::Method::Copy}; // by Upscaler
 
-wchar_t g_ini[MAX_PATH], g_dir[MAX_PATH];
+wchar_t g_ini[MAX_PATH * 2], g_dir[MAX_PATH];
 FILE* g_log;
 // Online play couldn't be blocked, so the game is left exactly as it is (see patchCode).
 bool g_unpatched;
@@ -2056,6 +2056,7 @@ void logStart() {
     char app[32] = "", layer[128] = "";
     GetEnvironmentVariableA("SteamAppId", app, sizeof app);
     GetEnvironmentVariableA("__COMPAT_LAYER", layer, sizeof layer);
+    logf("settings and racers: %s", user_folder::named().empty() ? "the game's folder" : "Documents\\SART\\TransformedPatch");
     logf("SteamAppId %s%s%s", *app ? app : "not set: Steam may start the game again without the patch", *layer ? ", compatibility settings " : "", layer);
 }
 
@@ -2097,16 +2098,13 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     DisableThreadLibraryCalls(inst);
     GetModuleFileNameW(nullptr, g_dir, MAX_PATH); // the game's folder: this file is in TransformedPatch
     if (wchar_t* s = wcsrchr(g_dir, L'\\')) s[1] = 0;
-    wcscpy(g_ini, g_dir);
-    wcscat(g_ini, L"TransformedFix.ini");
-    wchar_t lp[MAX_PATH + 24];
-    wcscpy(lp, g_dir);
-    wcscat(lp, L"TransformedFix.log");
     // Another exe, such as the launcher, may sit elsewhere: look at its header only once it's known to be there.
     if (GetModuleHandleW(nullptr) != HMODULE(0x400000)) return TRUE;
     auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(0x400000 + reinterpret_cast<IMAGE_DOS_HEADER*>(0x400000)->e_lfanew);
     if (nt->FileHeader.TimeDateStamp != 0x52d66954) return TRUE;
-    g_log = _wfopen(lp, L"w");
+    const user_folder::Places places = user_folder::find(g_dir);
+    wcsncpy(g_ini, places.ini.c_str(), MAX_PATH * 2 - 1);
+    g_log = user_folder::openLog(places.logs, L"TransformedFix");
     logStart();
     if (!iniInt(L"Patch", L"Enabled", 1)) {
         logf("switched off in TransformedFix.ini");
@@ -2119,7 +2117,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     o_GetFolder = reinterpret_cast<decltype(o_GetFolder)>(hookImport("SHGetFolderPathW", reinterpret_cast<void*>(hkGetFolder)));
     o_Direct3DCreate9 = reinterpret_cast<decltype(o_Direct3DCreate9)>(hookImport("Direct3DCreate9", reinterpret_cast<void*>(hkDirect3DCreate9)));
     if (cfg.padIcons) pad_icons::install(logf);
-    data_folder::install(g_dir, hookImport, iniInt(L"Debug", L"Files", 0), logf);
+    data_folder::install(g_dir, places, hookImport, iniInt(L"Debug", L"Files", 0), logf);
     logf("hooks: settings %p in %s, d3d9 %p in %s", (void*)o_GetFolder, ModuleOf((void*)o_GetFolder).name,
          (void*)o_Direct3DCreate9, ModuleOf((void*)o_Direct3DCreate9).name);
     return TRUE;

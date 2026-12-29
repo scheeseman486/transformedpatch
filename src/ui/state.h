@@ -134,7 +134,7 @@ struct AppState {
     unsigned requestIdentify = 0;    // SDL joystick id to rumble
     int requestSteamBindings = -1;   // open Steam's own page for the pad in this slot
     bool steamPageFailed = false;    // it didn't open
-    int requestOpenFolder = 0;       // 1 settings, 2 game, 3 the game's upscalers (made if missing)
+    int requestOpenFolder = 0;       // 1 settings, 2 game, 3 the game's upscalers (made if missing), 4 logs
     const wchar_t* requestOpenPage = nullptr;  // a web page, for the browser
     bool requestReset = false;
     bool requestRebind = false;  // custom bindings changed in launcher.ini

@@ -203,7 +203,8 @@ bool startGame(const Paths& paths, const std::vector<std::wstring>& args,
     // For the game only: a launch that fails leaves the launcher as it was.
     std::vector<std::pair<std::wstring, std::wstring>> was;
     for (const auto& [name, value] : env) {
-        log::write("launch: %s=%s for the game", win::u8(name).c_str(), win::u8(value).c_str());
+        if (name != user_folder::kVariable)  // it has the player's name in it, and logs get posted
+            log::write("launch: %s=%s for the game", win::u8(name).c_str(), win::u8(value).c_str());
         was.emplace_back(name, win::envVar(name.c_str()));
         SetEnvironmentVariableW(name.c_str(), value.c_str());
     }

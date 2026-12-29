@@ -250,7 +250,7 @@ static bool inGame() {
 BOOL WINAPI DllMain(HINSTANCE, DWORD r, LPVOID) {
     if (r != DLL_PROCESS_ATTACH || !inGame()) return TRUE;
 #ifdef GRID_LOG
-    logFile = fopen("gridext.log", "w");
+    logFile = user_folder::openLog(user_folder::find(L"").logs, L"gridext");
 #endif
     if (!hookGetFolder()) LOG("unknown game version, nothing patched");
     return TRUE;

@@ -1,6 +1,8 @@
 #include "platform/win.h"
 
 #include <cstdio>
+#include <cstring>
+#include <vector>
 
 namespace tl::win {
 
@@ -68,6 +70,79 @@ bool writeFileAtomic(const std::wstring& path, std::string_view data) {
 
 bool copyFile(const std::wstring& from, const std::wstring& to) {
     return CopyFileW(from.c_str(), to.c_str(), FALSE) != 0;
+}
+
+namespace {
+HANDLE openToRead(const std::wstring& path) {
+    return CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                       FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+}
+// Virus scanners and OneDrive look at new files, which locks them for a moment.
+template <class F> bool withPatience(F&& f) {
+    for (int i = 0;; ++i) {
+        if (f())
+            return true;
+        const DWORD e = GetLastError();
+        if (i == 20 || (e != ERROR_SHARING_VIOLATION && e != ERROR_LOCK_VIOLATION && e != ERROR_ACCESS_DENIED))
+            return false;
+        Sleep(50);
+    }
+}
+} // namespace
+
+bool sameContent(const std::wstring& a, const std::wstring& b) {
+    const HANDLE f[2] = {openToRead(a), openToRead(b)};
+    bool same = f[0] != INVALID_HANDLE_VALUE && f[1] != INVALID_HANDLE_VALUE;
+    LARGE_INTEGER size[2]{};
+    same = same && GetFileSizeEx(f[0], &size[0]) && GetFileSizeEx(f[1], &size[1]) && size[0].QuadPart == size[1].QuadPart;
+    constexpr DWORD kPiece = 1 << 18;
+    std::vector<char> data(same ? 2 * kPiece : 0);
+    for (DWORD n[2] = {1, 1}; same && n[0];) {
+        for (int i = 0; i < 2; ++i)
+            same = same && ReadFile(f[i], data.data() + i * kPiece, kPiece, &n[i], nullptr);
+        same = same && n[0] == n[1] && !std::memcmp(data.data(), data.data() + kPiece, n[0]);
+    }
+    for (const HANDLE h : f)
+        if (h != INVALID_HANDLE_VALUE)
+            CloseHandle(h);
+    return same;
+}
+
+bool copyChecked(const std::wstring& from, const std::wstring& to) {
+    const std::wstring fresh = to + L".new";
+    bool ok = withPatience([&] { return CopyFileW(from.c_str(), fresh.c_str(), FALSE); });
+    if (ok) {
+        SetFileAttributesW(fresh.c_str(), FILE_ATTRIBUTE_NORMAL);
+        // On the disk, not just in memory: the original may be deleted next.
+        const HANDLE h = CreateFileW(fresh.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            FlushFileBuffers(h);
+            CloseHandle(h);
+        }
+        ok = sameContent(from, fresh) &&
+             withPatience([&] { return MoveFileExW(fresh.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH); });
+    }
+    if (!ok) {
+        const DWORD e = GetLastError();
+        DeleteFileW(fresh.c_str());
+        SetLastError(e);
+    }
+    return ok;
+}
+
+bool deleteFile(const std::wstring& path) {
+    const DWORD a = GetFileAttributesW(path.c_str());
+    if (a == INVALID_FILE_ATTRIBUTES)
+        return true;
+    if (a & FILE_ATTRIBUTE_READONLY)
+        SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
+    return withPatience([&] { return DeleteFileW(path.c_str()); });
+}
+
+bool moveFile(const std::wstring& from, const std::wstring& to) {
+    if (withPatience([&] { return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING); }))
+        return true;
+    return GetLastError() == ERROR_NOT_SAME_DEVICE && copyChecked(from, to) && deleteFile(from);
 }
 
 std::string fileVersion(const std::wstring& path) {

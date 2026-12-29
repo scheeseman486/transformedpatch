@@ -66,6 +66,7 @@ std::string diagnosticsReport(const Profile& profile) {
     t.line("Launcher: %s", win::u8(paths.exeDir).c_str());
     t.line("Game:     %s (%s)", win::u8(paths.gameExe()).c_str(), win::fileExists(paths.gameExe()) ? "found" : "missing");
     t.line("Configs:  %s", win::u8(paths.sartDir).c_str());
+    t.line("Patch's settings and racers: %s", paths.inDocuments() ? "in TransformedPatch there" : "in the game's folder");
     t.line("Steam:    %s", steamText().c_str());
     if (const std::string c = compatibilityOf(paths.gameExe()); !c.empty())
         t.line("Compatibility settings for the game: %s", c.c_str());
@@ -103,8 +104,8 @@ std::string diagnosticsReport(const Profile& profile) {
            pr.autoLaunchSeconds, pr.windowed ? "windowed" : "fullscreen", pr.launchingPadIsPlayer1 ? "on" : "off");
 
     const PatchSettings& pt = profile.patch;
-    const bool avatarMii = profile.patchInstalled && racers::racerStatus(paths.gameDir, racers::Who::AvatarMii).enabled;
-    const bool miku = profile.patchInstalled && racers::racerStatus(paths.gameDir, racers::Who::Miku).enabled;
+    const bool avatarMii = profile.patchInstalled && racers::racerStatus(paths, racers::Who::AvatarMii).enabled;
+    const bool miku = profile.patchInstalled && racers::racerStatus(paths, racers::Who::Miku).enabled;
     const bool racersOn = avatarMii || miku;
     std::string hdr = "off";
     if (pt.hdr)
@@ -120,7 +121,7 @@ std::string diagnosticsReport(const Profile& profile) {
     if (racersOn)
         t.line("Added racers: %s%s%s", avatarMii ? "Avatar and Mii" : "", avatarMii && miku ? ", " : "", miku ? "Hatsune Miku" : "");
     if (profile.patchInstalled && pt.enabled && pt.online) {
-        const content_id::Result r = content_id::compute(paths.gameDir + L"\\");
+        const content_id::Result r = content_id::compute(paths.gameDir + L"\\", paths.places());
         t.line("Online match code: %s (%s)", r.ok ? content_id::code(r).c_str() : "unreadable", r.parts.c_str());
     }
 

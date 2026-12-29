@@ -205,7 +205,7 @@ target_compile_options(tl_racers PRIVATE -Wall -Wextra -Wshadow -msse2 -mfpmath=
 target_link_libraries(tl_racers PUBLIC tl_win)
 
 # Getting the game folder in order, and starting the game.
-add_library(tl_launch STATIC src/app/setup.cpp src/app/dlss_download.cpp src/launch/game_launcher.cpp)
+add_library(tl_launch STATIC src/app/setup.cpp src/app/user_files.cpp src/app/dlss_download.cpp src/launch/game_launcher.cpp)
 target_compile_options(tl_launch PRIVATE -Wall -Wextra -Wshadow)
 target_link_libraries(tl_launch PUBLIC tl_racers)
 
@@ -328,6 +328,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
     tests/test_ui_logic.cpp
     tests/test_racers.cpp
     tests/test_fix_install.cpp
+    tests/test_user_files.cpp
     tests/test_quality.cpp
     tests/test_content_id.cpp
     tests/test_launch_check.cpp
@@ -356,4 +357,9 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
     -DLAUNCHER=$<TARGET_FILE:Launcher> -DFAKE_GAME=$<TARGET_FILE:fake_game>
     -DRUNNER=${CMAKE_SOURCE_DIR}/tools/wine-run.sh -DWORK=${CMAKE_BINARY_DIR}/cli-test
     -P "${CMAKE_SOURCE_DIR}/tests/cli_test.cmake")
+
+  # Every file the code writes goes where docs/PLACEMENT.md says.
+  if(EXISTS "${CMAKE_SOURCE_DIR}/tests/placement_test.sh")
+    add_test(NAME placement COMMAND "${CMAKE_SOURCE_DIR}/tests/placement_test.sh")
+  endif()
 endif()

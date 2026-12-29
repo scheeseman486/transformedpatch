@@ -458,10 +458,9 @@ void App::refreshUpscalers() {
 void App::installFix() {
     if (!st_.gameFound)
         return;
-    const std::wstring dir = prof_.paths.gameDir;
     st_.fix.busy = true;
-    worker_.post([this, dir] {
-        const SetupResult r = setUpFolder(dir);
+    worker_.post([this, paths = prof_.paths] {
+        const SetupResult r = setUpFolder(paths);
         worker_.toMain([this, r] {
             if (!r.error.empty())
                 log::write("setup: %s", r.error.c_str());
@@ -480,10 +479,9 @@ void App::installFix() {
 }
 
 void App::refreshRacers() {
-    const std::wstring dir = prof_.paths.gameDir;
-    worker_.post([this, dir] {
-        const racers::RacerStatus s[2] = {racers::racerStatus(dir, racers::Who::AvatarMii),
-                                          racers::racerStatus(dir, racers::Who::Miku)};
+    worker_.post([this, paths = prof_.paths] {
+        const racers::RacerStatus s[2] = {racers::racerStatus(paths, racers::Who::AvatarMii),
+                                          racers::racerStatus(paths, racers::Who::Miku)};
         worker_.toMain([this, a = s[0], b = s[1]] {
             for (int i = 0; i < 2; ++i) {
                 RacersView& r = view(static_cast<racers::Who>(i));
@@ -503,9 +501,8 @@ void App::refreshRacers() {
 void App::refreshOnlineCode() {
     if (st_.page != Page::Mods)
         return;
-    const std::wstring dir = prof_.paths.gameDir + L"\\";
-    worker_.post([this, dir] {
-        const content_id::Result r = content_id::compute(dir);
+    worker_.post([this, paths = prof_.paths] {
+        const content_id::Result r = content_id::compute(paths.gameDir + L"\\", paths.places());
         worker_.toMain([this, r] {
             st_.onlineCode = r.ok ? content_id::code(r) : "";
             st_.onlineUnreadable = !r.ok;
@@ -515,11 +512,10 @@ void App::refreshOnlineCode() {
 }
 
 void App::switchRacers(racers::Who who, bool on) {
-    const std::wstring dir = prof_.paths.gameDir;
     log::write("%s: turning %s", who == racers::Who::Miku ? "miku" : "racers", on ? "on" : "off");
-    worker_.post([this, dir, who, on] {
-        const std::string error = racers::setRacersEnabled(dir, who, on);
-        const racers::RacerStatus s = racers::racerStatus(dir, who);
+    worker_.post([this, paths = prof_.paths, who, on] {
+        const std::string error = racers::setRacersEnabled(paths, who, on);
+        const racers::RacerStatus s = racers::racerStatus(paths, who);
         worker_.toMain([this, error, who, s] {
             if (!error.empty())
                 log::write("racers: %s", error.c_str());
@@ -611,16 +607,16 @@ void SDLCALL App::mikuFileChosen(void* self, const char* const* files, int) {
 }
 
 void App::startImport(racers::Who who, const std::wstring& file, const std::wstring& audio) {
-    const std::wstring dir = prof_.paths.gameDir;
+    const Paths paths = prof_.paths;
     if (who == racers::Who::Miku) {
         log::write("miku: installing from %s", file.empty() ? "GameBanana" : (win::u8(file) + " and " + win::u8(audio)).c_str());
         st_.miku.downloading = file.empty();
         startJob(st_.miku, "miku", racersRow(who),
-                 [dir, file, audio](racers::ImportProgress& p) { return racers::installMiku(dir, p, file, audio); });
+                 [paths, file, audio](racers::ImportProgress& p) { return racers::installMiku(paths, p, file, audio); });
     } else {
         log::write("racers: import from %s", win::u8(file).c_str());
         st_.racers.downloading = false;
-        startJob(st_.racers, "racers", racersRow(who), [dir, file](racers::ImportProgress& p) { return racers::importRacers(dir, file, p); });
+        startJob(st_.racers, "racers", racersRow(who), [paths, file](racers::ImportProgress& p) { return racers::importRacers(paths, file, p); });
     }
 }
 
@@ -1574,8 +1570,9 @@ void App::applyRequests() {
     if (st_.requestOpenFolder) {
         if (st_.requestOpenFolder == 3)
             win::ensureDir(prof_.paths.upscalersDir());
-        openFolder(st_.requestOpenFolder == 1 ? prof_.paths.sartDir
+        openFolder(st_.requestOpenFolder == 1   ? prof_.paths.sartDir
                    : st_.requestOpenFolder == 3 ? prof_.paths.upscalersDir()
+                   : st_.requestOpenFolder == 4 ? win::dirOf(prof_.paths.logsDir())
                                                 : prof_.paths.gameDir);
         st_.requestOpenFolder = 0;
     }
@@ -1776,7 +1773,7 @@ int App::screenshot() {
         st_.countdownLeft = 2;
     }
     {
-        const racers::RacerStatus ms = racers::racerStatus(prof_.paths.gameDir, racers::Who::Miku);
+        const racers::RacerStatus ms = racers::racerStatus(prof_.paths, racers::Who::Miku);
         st_.miku.known = true;
         st_.miku.installed = (ms.installed && !ps.noRacers) || ps.miku == RacersView::Stage::Done;
         st_.miku.enabled = (ms.enabled && !ps.noRacers) || ps.miku == RacersView::Stage::Done;
@@ -1788,7 +1785,7 @@ int App::screenshot() {
         }
         st_.miku.progress = ps.mikuDownloading ? 0.31f : 0.86f;
         st_.miku.message = "The download from GameBanana broke off.";
-        const racers::RacerStatus rs = racers::racerStatus(prof_.paths.gameDir, racers::Who::AvatarMii);
+        const racers::RacerStatus rs = racers::racerStatus(prof_.paths, racers::Who::AvatarMii);
         st_.racers.known = true;
         st_.racers.installed = rs.installed && !ps.noRacers;
         st_.racers.enabled = rs.enabled && !ps.noRacers;

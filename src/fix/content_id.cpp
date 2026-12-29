@@ -1,5 +1,4 @@
 #include "fix/content_id.h"
-#include "fix/data_folder.h"
 #include "fix/table_changes.h"
 
 #include <windows.h>
@@ -112,7 +111,7 @@ bool addFolder(Hash& h, const Folder& dir, const std::wstring& name, unsigned& f
 
 } // namespace
 
-Result compute(const std::wstring& gameDir) {
+Result compute(const std::wstring& gameDir, const user_folder::Places& places) {
     Result r;
     Hash all;
     r.ok = true;
@@ -121,11 +120,11 @@ Result compute(const std::wstring& gameDir) {
         std::snprintf(line, sizeof line, "%s%.200ls %08x", r.parts.empty() ? "" : ", ", what, id);
         r.parts += line;
     };
-    const Folder data{gameDir + L"Data\\", gameDir + data_folder::kFolder};
+    const Folder data{gameDir + L"Data\\", places.data};
 
     Hash tables;
     r.ok &= addFile(tables, data.game + L"GameData.toc");
-    r.ok &= addFile(tables, data.game + L"GameData.M00", table_changes::read(gameDir));
+    r.ok &= addFile(tables, data.game + L"GameData.M00", table_changes::read(gameDir, places.racers));
     all.add(&tables.v, sizeof tables.v);
     note(L"tables", tables.folded());
 

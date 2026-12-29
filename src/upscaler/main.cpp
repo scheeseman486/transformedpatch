@@ -1,6 +1,7 @@
 // The helper: a 64-bit program that runs AMD's or Nvidia's upscaler for the game, which is 32-bit. The fix starts it, and it
 // ends with the game. It has no window and touches no files but its log. What the two say to each other is in link.h.
 #include "device.h"
+#include "../fix/user_folder.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -199,9 +200,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR name, int) {
     const HANDLE map = OpenFileMappingA(FILE_MAP_ALL_ACCESS, FALSE, name);
     auto* const s = map ? static_cast<helper::Shared*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(helper::Shared))) : nullptr;
     if (!s || s->version != helper::kVersion || s->size != sizeof *s) return 2;
-    wchar_t log[MAX_PATH + 16];
-    _snwprintf(log, MAX_PATH + 16, L"%ls\\upscaler.log", s->folder);
-    g_log = _wfopen(log, L"w");
+    const std::wstring user = user_folder::named(); // handed on by the game
+    g_log = user_folder::openLog(user.empty() ? s->folder + std::wstring(L"\\") : user_folder::inDocuments(user).logs, L"upscaler");
 
     static Helper h = {*s};
     const bool ok = h.start();

@@ -159,7 +159,7 @@ void jump(BYTE (&b)[16], DWORD at, void (*to)()) {
 }
 
 DWORD WINAPI readContent(void*) {
-    *g_content = content_id::compute(g_dir);
+    *g_content = content_id::compute(g_dir, user_folder::find(g_dir));
     SetEvent(g_ready);
     return 0;
 }

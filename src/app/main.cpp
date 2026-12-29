@@ -35,7 +35,10 @@ void useParentConsole() {
 void openLog(const tl::Paths& paths) {
     tl::logCrashes();
     tl::win::ensureDir(paths.sartDir);
-    tl::log::open(paths.logFile());
+    tl::win::ensureDir(paths.userDir());
+    tl::win::ensureDir(paths.logsDir());
+    if (!tl::log::open(paths.logsDir() + L"launcher.log"))
+        tl::log::open(paths.sartDir + L"\\launcher.log");
     tl::logSystem(paths);
 }
 
@@ -78,7 +81,7 @@ int runDefault(const tl::Options& opts) {
     return 0;
 }
 
-// --report: the diagnostics report, printed and saved as Documents\SART\launcher-report.txt.
+// --report: the diagnostics report, printed and saved with the logs as launcher-report.txt.
 int runReport(const tl::Options& opts) {
     useParentConsole();
     const tl::Paths paths = tl::findPaths(opts.gameDir);
@@ -86,7 +89,7 @@ int runReport(const tl::Options& opts) {
     const tl::Profile profile = tl::loadProfile(paths);
     const std::string report = tl::diagnosticsReport(profile);
     std::fwrite(report.data(), 1, report.size(), stdout);
-    const std::wstring file = paths.sartDir + L"\\launcher-report.txt";
+    const std::wstring file = paths.logsDir() + L"launcher-report.txt";
     if (tl::win::writeFileAtomic(file, report))
         std::printf("\r\nSaved as %s\r\n", tl::win::u8(file).c_str());
     std::fflush(stdout);

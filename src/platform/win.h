@@ -33,6 +33,13 @@ bool readFile(const std::wstring& path, std::string& out);
 // leaves the game a half-written config.
 bool writeFileAtomic(const std::wstring& path, std::string_view data);
 bool copyFile(const std::wstring& from, const std::wstring& to);
+// Copies a file whole or not at all: beside `to` first, compared with `from`, then in its place. A file that another program
+// has open is tried again for a moment.
+bool copyChecked(const std::wstring& from, const std::wstring& to);
+// Moves a file, over `to` if that's there, also from one drive to another.
+bool moveFile(const std::wstring& from, const std::wstring& to);
+bool sameContent(const std::wstring& a, const std::wstring& b);
+bool deleteFile(const std::wstring& path);  // also a read-only one. True if it's gone
 // A program file's version, "310.9.16" (a fourth part only if it isn't 0), or "".
 std::string fileVersion(const std::wstring& path);
 std::wstring dirOf(const std::wstring& path);

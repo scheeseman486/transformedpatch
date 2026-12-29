@@ -14,7 +14,7 @@
 
 namespace tl {
 
-// Everything the launcher reads and writes in Documents\SART.
+// Everything the launcher reads and writes for the player, in Documents\SART.
 struct Profile {
     Paths paths;
     Ini ini;

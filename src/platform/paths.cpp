@@ -6,6 +6,15 @@
 
 namespace tl {
 
+bool Paths::inDocuments() const {
+    const std::wstring user = userDir();
+    return (win::fileExists(user + user_folder::kIni) || win::fileExists(user + L"launcher.ini")) && !win::fileExists(user + kUnfinishedMove);
+}
+
+user_folder::Places Paths::places() const {
+    return inDocuments() ? user_folder::inDocuments(userDir()) : user_folder::inGameFolder(gameDir + L"\\");
+}
+
 Paths findPaths(const std::wstring& gameDirOverride) {
     Paths p;
     wchar_t buf[MAX_PATH * 2] = {};

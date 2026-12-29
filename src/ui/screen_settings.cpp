@@ -60,7 +60,7 @@ void drawSettings(Ctx& c) {
     struct Btn_ {
         const char* label;
         int action;
-    } buttons[] = {{resetLabel, 0}, {"Open settings folder", 1}, {"Open game folder", 2}};
+    } buttons[] = {{resetLabel, 0}, {"Open settings folder", 1}, {"Open logs folder", 4}, {"Open game folder", 2}};
     float bx = x;
     for (const Btn_& b : buttons) {
         const Rect r{bx, y, buttonWidth(c, b.label, 16, false), 52};
@@ -74,8 +74,7 @@ void drawSettings(Ctx& c) {
                     resetArmedAt = SDL_GetTicks();
                 }
                 break;
-            case 1: st.requestOpenFolder = 1; break;
-            default: st.requestOpenFolder = 2; break;
+            default: st.requestOpenFolder = b.action; break;
             }
         }
         bx = r.r() + 12;

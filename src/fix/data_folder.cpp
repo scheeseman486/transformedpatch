@@ -7,7 +7,7 @@
 namespace data_folder {
 namespace {
 
-std::wstring g_root;               // ...\TransformedPatch\Data\, in full
+std::wstring g_root;               // our folder, in full
 std::string g_game;                // the game's folder as the game would write it, lower case
 std::vector<std::string> g_files;  // what's in ours, relative to it, lower case, sorted
 std::vector<std::string> g_dirs;   // likewise its folders: "", "characters\", ...
@@ -208,14 +208,14 @@ template <class T> void take(HookImport hook, const char* name, T& was, T to) {
 
 } // namespace
 
-void install(const wchar_t* gameDir, HookImport hook, bool trace, Log log) {
+void install(const wchar_t* gameDir, const user_folder::Places& places, HookImport hook, bool trace, Log log) {
     g_trace = trace;
     g_log = log;
-    g_root = std::wstring(gameDir) + kFolder;
+    g_root = places.data;
     scan(g_root, "", 0);
     std::sort(g_files.begin(), g_files.end());
     std::sort(g_dirs.begin(), g_dirs.end());
-    g_changes = table_changes::read(gameDir);
+    g_changes = table_changes::read(gameDir, places.racers);
     log("added files: %u, changes to the racer table: %u", static_cast<unsigned>(g_files.size()), static_cast<unsigned>(g_changes.size()));
     if (g_files.empty() && g_changes.empty() && !trace) return;
     char dir[MAX_PATH * 2];

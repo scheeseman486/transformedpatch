@@ -8,16 +8,20 @@ Start
   From Transformed Launcher. Launch unpatched, in the menu beside its Launch button, starts the game as shipped.
 
 Settings
-  On the pages of Transformed Launcher, or in TransformedFix.ini.
+  On the pages of Transformed Launcher, or in TransformedFix.ini in Documents\SART\TransformedPatch.
 
 Remove
-  Delete Launcher.exe, LauncherArt.pak, the TransformedPatch, upscalers and dxvk folders and every file whose
-  name starts with TransformedFix. The game's own files are never changed.
+  Delete Launcher.exe, LauncherArt.pak, TransformedFix.txt and the TransformedPatch, upscalers and dxvk folders
+  here, and the TransformedPatch folder in Documents\SART. The game's own files are never changed.
 
 Files
-  TransformedPatch\    the fix and the racers you added
+  TransformedPatch\    the fix
   upscalers\           FSR and DLSS
   dxvk\d3d9.dll        DXVK, used on Windows only
+  Documents\SART\TransformedPatch
+                       your settings, the racers you added, and the logs
+  On Linux, that Documents folder is Proton's, beside the game's steamapps folder "common":
+  compatdata/212480/pfx/drive_c/users/steamuser/Documents
 
 Frame rate
   Physics and car handling keep their normal speed above 60.
@@ -49,7 +53,8 @@ Online
   To play everyone else, choose Launch unpatched.
 
 If something goes wrong
-  See TransformedFix.log beside the game and launcher.log in Documents\SART, and add both to a bug report.
+  Choose Open logs folder on Transformed Launcher's Settings page, and add TransformedFix.log and launcher.log to
+  a bug report. The logs of the run before are there too, with .prev in their names.
   Start the game from the launcher. If the patch isn't there, open the launcher with Configure in Steam.
   On Windows, don't set ASN_App_PcDx9_Final.exe or Launcher.exe to a compatibility mode, Windows XP above all: the
   launcher then can't start the game without administrator rights.

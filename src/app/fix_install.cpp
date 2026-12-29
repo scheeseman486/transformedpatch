@@ -21,18 +21,16 @@ constexpr const char* kMissing = "This build lacks the patch.";
 struct File {
     const wchar_t* name;  // relative to the game's folder
     const char* asset;    // in the exe
-    bool keepUser;        // once there, the user's copy stays (the settings)
     bool optional;        // a build without it leaves it alone
 };
 
 // In install order. The loader comes last, since it's what loads the rest.
 constexpr File kFiles[] = {
-    {L"TransformedFix.ini", "fix/TransformedFix.ini", true, false},
-    {L"TransformedFix.txt", "fix/TransformedFix.txt", false, false},
+    {L"TransformedFix.txt", "fix/TransformedFix.txt", false},
     // Runs FSR and DLSS. The patch only works with the helper made with it.
-    {L"upscalers\\TransformedUpscaler.exe", "fix/TransformedUpscaler.exe", false, true},
-    {kPatchPlugin, "fix/TransformedFix.asi", false, false},
-    {kPatchLoader, "fix/d3d9.dll", false, false},
+    {L"upscalers\\TransformedUpscaler.exe", "fix/TransformedUpscaler.exe", true},
+    {kPatchPlugin, "fix/TransformedFix.asi", false},
+    {kPatchLoader, "fix/d3d9.dll", false},
 };
 constexpr const wchar_t* kDirs[] = {L"TransformedPatch", L"upscalers"};
 // Older installs: the same loader beside the game, where the game loads it by itself.
@@ -68,8 +66,6 @@ std::string writeFiles(const std::wstring& dir, std::vector<Undo>& undo) {
         const std::wstring path = at(dir, f.name);
         std::string old;
         const bool had = win::readFile(path, old);
-        if (had && f.keepUser)
-            continue;
         const std::string data = unpackAsset(f.asset);
         if (data.empty() && f.optional)
             continue;

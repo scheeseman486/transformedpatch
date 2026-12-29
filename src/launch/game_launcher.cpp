@@ -29,7 +29,7 @@ bool launchGame(Profile& profile, const LaunchRequest& req, std::string& error) 
             return false;
         }
         loader = kPatchLoader;
-    } else if (error = restoreGame(profile.paths.gameDir); !error.empty()) {
+    } else if (error = restoreGame(profile.paths); !error.empty()) {
         // The added racers never change the game's files; only an older version's did.
         log::write("launch: unpatched start refused, an older version's changes couldn't be undone");
         return false;
@@ -58,6 +58,10 @@ bool launchGame(Profile& profile, const LaunchRequest& req, std::string& error) 
         log::write("settings: %d x %d %s, V-Sync %s, frame rate %d, HDR %s, upscaler %d", s.width, s.height, s.fullscreen ? "fullscreen" : "windowed",
                    s.vsync ? "on" : "off", p.frameRate, p.hdr ? std::string(hdrOutputName(hdrOutputUsed(p.hdrOutput, win::isWine()))).c_str() : "off",
                    p.upscaler);
+        if (profile.paths.inDocuments())
+            env.emplace_back(user_folder::kVariable, profile.paths.userDir());
+        else
+            log::write("launch: the patch's settings and racers are in the game's folder");
         if (!req.pads.empty())
             env.emplace_back(win::wide(kPlannedPadsVar), win::wide(req.pads));
         // Started from its folder, the launcher isn't Steam's game, and nor is the game it starts: the game's DRM wrapper

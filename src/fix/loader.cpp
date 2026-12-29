@@ -5,6 +5,8 @@
 //   without the launcher's step loads nothing of ours.
 // - As d3d9.dll beside the game (older installs, and the tests): it chains to DXVK or the system Direct3D 9. Proton already
 //   prefers a d3d9.dll in the game folder, so no launch options are needed there.
+#include "user_folder.h"
+
 #include <windows.h>
 #include <string.h>
 #include <wchar.h>
@@ -21,10 +23,16 @@ void gameFolder(wchar_t* out) {
     if (wchar_t* s = wcsrchr(out, L'\\')) s[1] = 0;
 }
 
+// The folder with the player's files, if the launcher named one (user_folder.h).
+bool userFolder(wchar_t (&out)[MAX_PATH * 2]) {
+    const DWORD n = GetEnvironmentVariableW(user_folder::kVariable, out, MAX_PATH);
+    return n && n < MAX_PATH;
+}
+
 bool patchOn() {
     wchar_t path[MAX_PATH * 2];
-    gameFolder(path);
-    wcscat(path, L"TransformedFix.ini");
+    if (!userFolder(path)) gameFolder(path);
+    wcscat(path, user_folder::kIni);
     return GetPrivateProfileIntW(L"Patch", L"Enabled", 1, path) != 0;
 }
 
@@ -45,6 +53,17 @@ bool confHas(const char* key) {
     return strstr(text, key) != nullptr;
 }
 
+// DXVK writes its log beside the game unless told otherwise. The previous run's is kept.
+void logToUserFolder() {
+    wchar_t dir[MAX_PATH * 2], was[MAX_PATH * 3], prev[MAX_PATH * 3];
+    if (GetEnvironmentVariableW(L"DXVK_LOG_PATH", dir, 1) || !userFolder(dir)) return;
+    wcscat(dir, L"logs");
+    wcscat(wcscpy(was, dir), L"\\ASN_App_PcDx9_Final_d3d9.log");
+    wcscat(wcscpy(prev, dir), L"\\ASN_App_PcDx9_Final_d3d9.prev.log");
+    MoveFileExW(was, prev, MOVEFILE_REPLACE_EXISTING);
+    SetEnvironmentVariableW(L"DXVK_LOG_PATH", dir);
+}
+
 // The bundled DXVK. From 2.5.2 on DXVK blocks exclusive fullscreen on Windows unless told otherwise, and there HDR10 needs it
 // (a white screen without). So allow it, as 2.5.1 did. What the player set in dxvk.conf or DXVK_CONFIG wins.
 HMODULE loadBundled() {
@@ -55,6 +74,7 @@ HMODULE loadBundled() {
         const DWORD theirs = GetEnvironmentVariableW(L"DXVK_CONFIG", all + n, room);
         if (theirs < room) SetEnvironmentVariableW(L"DXVK_CONFIG", all);
     }
+    logToUserFolder();
     wchar_t path[MAX_PATH * 2];
     gameFolder(path);
     wcscat(path, L"dxvk\\d3d9.dll");

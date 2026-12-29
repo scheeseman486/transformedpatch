@@ -75,12 +75,20 @@ Steam's "Verify integrity of game files" puts the original `Launcher.exe` back. 
 The game's own files are never changed. Beside the game:
 
 - `Launcher.exe` and `LauncherArt.pak`;
-- `TransformedPatch\`: the patch and the added racers. The launcher makes this folder and keeps it up to date;
-- `TransformedFix.ini`, the patch's settings, `TransformedFix.txt` and `TransformedFix.log`;
+- `TransformedPatch\`: the patch. The launcher makes this folder and keeps it up to date;
+- `TransformedFix.txt`, a short guide;
 - `upscalers\`: AMD's FSR files, the program that runs FSR and DLSS, and Nvidia's DLSS file once you have downloaded it;
 - `dxvk\d3d9.dll`: DXVK, used on Windows only (Proton uses its own). You can put your own there instead. The launcher never touches it, but extracting an update replaces it.
 
-To remove everything, delete `Launcher.exe`, `LauncherArt.pak`, the `TransformedPatch`, `upscalers` and `dxvk` folders and every file whose name starts with `TransformedFix`. If you renamed the original launcher, give it its name back.
+In `Documents\SART\TransformedPatch`:
+
+- `TransformedFix.ini` and `launcher.ini`, your settings;
+- `Data\` and `racers.ini`: the added racers;
+- `logs\`: the logs, for bug reports. **Open logs folder** on the launcher's Settings page opens it.
+
+On Linux, that Documents folder is Proton's: `steamapps/compatdata/212480/pfx/drive_c/users/steamuser/Documents`, in the Steam library that has the game.
+
+To remove everything, delete `Launcher.exe`, `LauncherArt.pak`, `TransformedFix.txt`, the `TransformedPatch`, `upscalers` and `dxvk` folders, and the `TransformedPatch` folder in `Documents\SART`. If you renamed the original launcher, give it its name back.
 
 ### Online play
 
