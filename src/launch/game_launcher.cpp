@@ -1,8 +1,11 @@
 #include "launch/game_launcher.h"
 
 #include "app/setup.h"
+#include "core/launch_check.h"
+#include "core/pad_slots.h"
 #include "platform/log.h"
 #include "platform/process.h"
+#include "platform/system_info.h"
 #include "platform/win.h"
 
 namespace tl {
@@ -48,6 +51,27 @@ bool launchGame(Profile& profile, const LaunchRequest& req, std::string& error) 
     // runtime patch paces the game itself, at any rate.
     if (req.unpatched && !profile.settings.fullscreen && win::isWine() && win::envVar(L"DXVK_FRAME_RATE").empty())
         env.emplace_back(L"DXVK_FRAME_RATE", L"60");
+    if (!req.unpatched) {
+        logGameFolder(profile.paths);
+        const GameSettings& s = profile.settings;
+        const PatchSettings& p = profile.patch;
+        log::write("settings: %d x %d %s, V-Sync %s, frame rate %d, HDR %s, upscaler %d", s.width, s.height, s.fullscreen ? "fullscreen" : "windowed",
+                   s.vsync ? "on" : "off", p.frameRate, p.hdr ? std::string(hdrOutputName(hdrOutputUsed(p.hdrOutput, win::isWine()))).c_str() : "off",
+                   p.upscaler);
+        if (!req.pads.empty())
+            env.emplace_back(win::wide(kPlannedPadsVar), win::wide(req.pads));
+        // Started from its folder, the launcher isn't Steam's game, and nor is the game it starts: the game's DRM wrapper
+        // would quit and have Steam start it again, without the patch. With these the game knows whose it is, as when Steam
+        // starts it. Unpatched it's left to Steam: that start is the same game.
+        if (!steamState().started) {
+            if (steamRunning() == SteamRunning::No) {
+                error = "Steam isn't running. Start it, then launch again.";
+                return false;
+            }
+            env.emplace_back(L"SteamAppId", win::wide(kSteamAppId));
+            env.emplace_back(L"SteamGameId", win::wide(kSteamAppId));
+        }
+    }
 
     return startGame(profile.paths, req.gameArgs, env, loader, error);
 }

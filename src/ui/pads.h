@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+namespace tl {
+struct LaunchRequest;
+}
+
 namespace tl::ui {
 
 struct SdlPad {
@@ -16,6 +20,7 @@ struct SdlPad {
     std::string name;
     PadFamily family = PadFamily::Xbox;
     bool steamHandle = false;
+    int slot = -1;  // its XInput slot, if SDL reads it through XInput
 };
 
 // Player order. `scan` is null until the first scan is back: the views then come from SDL
@@ -25,6 +30,8 @@ std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector
                                    const Ini& ini, const std::string& db, unsigned actions = 0);
 bool hasCustomBindings(const std::vector<PadView>& views, const Ini& ini);  // on a pad that comes through Steam Input
 
+// Makes these pads the players of a launch: controllers.xml, and the same for the patch (core/pad_slots.h). Logs who is who.
+void setPlayers(LaunchRequest& req, const std::vector<PadView>& views, const ControllerScan& scan, const Profile& profile);
 // controllers.xml for these pads; Player 1 also gets the keyboard, unless that is switched off.
 std::string controllersXmlFor(const std::vector<PadView>& views, const Profile& profile);
 

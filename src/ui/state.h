@@ -128,6 +128,8 @@ struct AppState {
     bool requestLaunch = false;
     bool requestUnpatched = false;  // start the game without the patch
     bool requestQuit = false;
+    const char* quitWhy = "";        // for the log
+    bool quitByBack = false;         // with back, on the main page
     bool requestWindowMode = false;  // prefs.windowed changed
     unsigned requestIdentify = 0;    // SDL joystick id to rumble
     int requestSteamBindings = -1;   // open Steam's own page for the pad in this slot

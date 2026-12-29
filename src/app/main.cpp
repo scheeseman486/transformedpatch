@@ -7,10 +7,12 @@
 #include "core/options.h"
 #include "launch/game_launcher.h"
 #include "platform/controllers.h"
+#include "platform/crash.h"
 #include "platform/display.h"
 #include "platform/log.h"
 #include "platform/paths.h"
 #include "platform/process.h"
+#include "platform/system_info.h"
 #include "platform/win.h"
 #include "ui/app.h"
 #include "ui/pads.h"
@@ -31,30 +33,26 @@ void useParentConsole() {
 }
 
 void openLog(const tl::Paths& paths) {
+    tl::logCrashes();
     tl::win::ensureDir(paths.sartDir);
     tl::log::open(paths.logFile());
+    tl::logSystem(paths);
 }
 
-// controllers.xml for the pads connected now, in the default player order. `patched`: for the game with the patch.
-std::string controllersNow(const tl::Profile& profile, bool patched) {
+// Makes the pads connected now the players of a launch, in the default order.
+void findPlayers(tl::LaunchRequest& req, const tl::Profile& profile) {
     const tl::ControllerScan scan = tl::scanControllers();
     const std::string db = tl::controllerDatabase(profile.paths.exeDir);
     auto views = tl::ui::buildPadViews(&scan, {}, 0, profile.ini, db);
     // Bindings made in the launcher don't apply on top of the game's own controls in Steam. Which it is takes Steam a moment.
-    if (patched && profile.patch.enabled && profile.patch.steamInput && tl::ui::hasCustomBindings(views, profile.ini)) {
+    if (!req.unpatched && profile.patch.nativeSteamInput() && tl::ui::hasCustomBindings(views, profile.ini)) {
         tl::SteamControls steam;
         steam.start(profile.paths);
         for (steam.update(); !steam.settled(); steam.update())
             Sleep(50);
-        unsigned actions = 0;
-        for (int slot = 0; slot < 4; ++slot)
-            actions |= static_cast<unsigned>(steam.ours(slot)) << slot;
-        views = tl::ui::buildPadViews(&scan, {}, 0, profile.ini, db, actions);
+        views = tl::ui::buildPadViews(&scan, {}, 0, profile.ini, db, steam.actions());
     }
-    for (std::size_t i = 0; i < views.size(); ++i)
-        tl::log::write("player %u: %s%s%s", static_cast<unsigned>(i + 1), views[i].name.c_str(),
-                       views[i].limited ? " (limited)" : "", views[i].bind.layoutKnown ? "" : " (unknown layout)");
-    return tl::ui::controllersXmlFor(views, profile);
+    tl::ui::setPlayers(req, views, scan, profile);
 }
 
 // Steam's install script runs `Launcher.exe Default` once. It writes the recommended
@@ -70,9 +68,13 @@ int runDefault(const tl::Options& opts) {
     tl::applyFirstRun(profile, tl::desktopMode(), tl::enumerateAdapters());
     if (!tl::saveProfile(profile))
         tl::log::write("Default: couldn't save the profile");
-    if (!tl::win::fileExists(paths.controllersXml()) &&
-        !tl::win::writeFileAtomic(paths.controllersXml(), controllersNow(profile, false)))
-        tl::log::write("Default: couldn't write controllers.xml");
+    if (!tl::win::fileExists(paths.controllersXml())) {
+        tl::LaunchRequest req;
+        req.unpatched = true;
+        findPlayers(req, profile);
+        if (!tl::win::writeFileAtomic(paths.controllersXml(), req.controllersXml))
+            tl::log::write("Default: couldn't write controllers.xml");
+    }
     return 0;
 }
 
@@ -96,13 +98,19 @@ int runReport(const tl::Options& opts) {
 // the game either way.
 constexpr unsigned kWatchGameMs = 10000;
 
+void watchGame(const tl::Paths& paths) {
+    if (tl::watchGame(paths, kWatchGameMs))
+        MessageBoxW(nullptr, L"Steam started the game again, without the patch.\n\nQuit the game, then choose Configure in Steam and launch it from there.",
+                    L"Transformed Launcher", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+}
+
 // No command: the launcher window.
 int runUiCommand(const tl::Options& opts) {
     const tl::Paths paths = tl::findPaths(opts.gameDir);
     openLog(paths);
     tl::Profile profile = tl::loadProfile(paths);
     const int rc = tl::ui::runUi(profile, opts);
-    tl::watchGame(kWatchGameMs);
+    watchGame(paths);
     return rc;
 }
 
@@ -118,28 +126,18 @@ int runLaunch(const tl::Options& opts) {
     tl::LaunchRequest req;
     req.gameArgs = opts.gameArgs;
     req.unpatched = opts.unpatched;
-    req.controllersXml = controllersNow(profile, !opts.unpatched);
+    findPlayers(req, profile);
     std::string error;
     if (!tl::launchGame(profile, req, error)) {
         tl::log::write("--launch failed: %s", error.c_str());
         MessageBoxW(nullptr, tl::win::wide(error).c_str(), L"Transformed Launcher", MB_OK | MB_ICONERROR);
         return 1;
     }
-    tl::watchGame(kWatchGameMs);
+    watchGame(paths);
     return 0;
 }
 
-} // namespace
-
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    std::vector<std::wstring> args;
-    for (int i = 1; i < argc; ++i)
-        args.emplace_back(argv[i]);
-    LocalFree(argv);
-    const tl::Options opts = tl::parseOptions(args);
-
+int run(const tl::Options& opts) {
     switch (opts.command) {
     case tl::Command::Version:
         useParentConsole();
@@ -160,4 +158,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return runReport(opts);
     }
     return 0;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::vector<std::wstring> args;
+    for (int i = 1; i < argc; ++i)
+        args.emplace_back(argv[i]);
+    LocalFree(argv);
+    const int rc = run(tl::parseOptions(args));
+    // Without this line the launcher crashed or was ended from outside.
+    tl::log::write("done, exit code %d", rc);
+    return rc;
 }

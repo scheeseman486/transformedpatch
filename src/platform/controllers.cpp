@@ -4,6 +4,7 @@
 #include "platform/log.h"
 #include "platform/steam_pads.h"
 #include "platform/win.h"
+#include "platform/xinput_slots.h"
 
 // The GUIDs come from here rather than libdxguid, whose copies clash with SDL's under LTO.
 #include <initguid.h>
@@ -11,6 +12,8 @@
 #include <dinput.h>
 #include <oleauto.h>
 #include <wbemidl.h>
+
+#include "platform/pad_reader.h"
 
 #include <algorithm>
 #include <cwchar>
@@ -48,23 +51,7 @@ BOOL CALLBACK onAxis(LPCDIDEVICEOBJECTINSTANCEW obj, LPVOID ref) {
 }
 
 void readDevice(IDirectInputDevice8W* dev, PadDevice& p) {
-    DIPROPDWORD vp{};
-    vp.diph.dwSize = sizeof vp;
-    vp.diph.dwHeaderSize = sizeof(DIPROPHEADER);
-    vp.diph.dwHow = DIPH_DEVICE;
-    if (SUCCEEDED(dev->GetProperty(DIPROP_VIDPID, &vp.diph))) {
-        p.vid = LOWORD(vp.dwData);
-        p.pid = HIWORD(vp.dwData);
-    }
-    DIPROPGUIDANDPATH gp{};
-    gp.diph.dwSize = sizeof gp;
-    gp.diph.dwHeaderSize = sizeof(DIPROPHEADER);
-    gp.diph.dwHow = DIPH_DEVICE;
-    if (SUCCEEDED(dev->GetProperty(DIPROP_GUIDANDPATH, &gp.diph))) {
-        const std::string path = win::u8(gp.wszPath);
-        p.igSlot = igSlotFromPath(path);
-        p.igPath = p.igSlot >= 0;
-    }
+    readIdentity(dev, p);
     DIDEVCAPS caps{};
     caps.dwSize = sizeof caps;
     if (SUCCEEDED(dev->GetCapabilities(&caps)))
@@ -144,6 +131,20 @@ bool xinputVidPids(std::set<DWORD>& out) {
     return ok;
 }
 
+// "; the game reads slot 2 for it; the same controller again"
+std::string slotNote(const PadDevice& p) {
+    if (!p.xinputPath)
+        return {};
+    std::string t = "; the game reads slot " + std::to_string(p.number) + " for it";
+    if (p.duplicate)
+        t += "; the same controller again, left out";
+    else if (p.slot >= 0)
+        t += p.slot == p.number ? ", where it is" : ", but it's in slot " + std::to_string(p.slot);
+    else if (p.asleep)
+        t += "; not connected";
+    return t;
+}
+
 } // namespace
 
 ControllerScan scanControllers() {
@@ -177,19 +178,26 @@ ControllerScan scanControllers() {
     for (PadDevice& p : scan.pads)
         p.xinputPath = xinput.count(MAKELONG(p.vid, p.pid)) != 0;
     scan.steamSlots = readSteamPads();
+    std::string note;
+    scan.slots = readXInputSlots(nullptr, &note);
+    numberPads(scan.pads);
+    assignSlots(scan.pads, scan.slots);
 
     if (SUCCEEDED(com))
         CoUninitialize();
     log::write("controllers: %u found; DirectInput %s in %.0f ms, WMI %s in %.0f ms; %u Steam slots",
                static_cast<unsigned>(scan.pads.size()), scan.directInputOk ? "ok" : "failed", t1 - t0,
                !askWmi ? "not needed" : scan.wmiOk ? "ok" : "failed", t2 - t1, static_cast<unsigned>(scan.steamSlots.size()));
+    log::write("XInput slots: %s%s%s%s", slotsText(scan.slots).c_str(), note.empty() ? "" : "; ", note.c_str(),
+               steamOverlayHere() ? "; Steam's overlay is in the launcher" : "");
     static const char* const kAxisNames[] = {"X", "Y", "Z", "Rx", "Ry", "Rz", "S0", "S1"};
     for (const PadDevice& p : scan.pads) {
         std::string axes;
         for (DiAxis a : p.axes)
             axes += std::string(axes.empty() ? "" : " ") + kAxisNames[static_cast<int>(a)];
-        log::write("  %s %04x:%04x, %d buttons, axes %s, %s path%s", p.name.c_str(), p.vid, p.pid, p.buttons,
-                   axes.c_str(), p.xinputPath ? "XInput" : "DirectInput", p.igPath ? ", IG_" : "");
+        log::write("  %s %04x:%04x, %d buttons, axes %s, %s path%s; %s%s", p.name.c_str(), p.vid, p.pid, p.buttons,
+                   axes.c_str(), p.xinputPath ? "XInput" : "DirectInput", p.igPath ? ", IG_" : "",
+                   p.pathModel.empty() ? "no device path" : p.pathModel.c_str(), slotNote(p).c_str());
     }
     return scan;
 }

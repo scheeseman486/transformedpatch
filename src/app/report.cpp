@@ -4,6 +4,7 @@
 #include "fix/content_id.h"
 #include "platform/controllers.h"
 #include "platform/display.h"
+#include "platform/system_info.h"
 #include "platform/win.h"
 #include "racers/install.h"
 #include "ui/pads.h"
@@ -35,26 +36,6 @@ private:
     std::string out_;
 };
 
-std::string osVersion() {
-    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    std::string v = "Windows";
-    if (const auto get = reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion")))) {
-        OSVERSIONINFOW info{};
-        info.dwOSVersionInfoSize = sizeof info;
-        if (get(&info) == 0) {
-            char buf[64];
-            std::snprintf(buf, sizeof buf, "Windows %lu.%lu build %lu", info.dwMajorVersion, info.dwMinorVersion,
-                          info.dwBuildNumber);
-            v = buf;
-        }
-    }
-    using WineVersionFn = const char*(CDECL*)();
-    if (const auto wine = reinterpret_cast<WineVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "wine_get_version"))))
-        v += std::string(", Wine ") + wine();
-    return v;
-}
-
 const char* presetName(Preset p) {
     switch (p) {
     case Preset::Low: return "Low";
@@ -85,6 +66,9 @@ std::string diagnosticsReport(const Profile& profile) {
     t.line("Launcher: %s", win::u8(paths.exeDir).c_str());
     t.line("Game:     %s (%s)", win::u8(paths.gameExe()).c_str(), win::fileExists(paths.gameExe()) ? "found" : "missing");
     t.line("Configs:  %s", win::u8(paths.sartDir).c_str());
+    t.line("Steam:    %s", steamText().c_str());
+    if (const std::string c = compatibilityOf(paths.gameExe()); !c.empty())
+        t.line("Compatibility settings for the game: %s", c.c_str());
 
     int hz = 0;
     const DisplayMode desktop = desktopMode(&hz);
@@ -146,13 +130,15 @@ std::string diagnosticsReport(const Profile& profile) {
            !scan.wmiAsked ? "not needed" : scan.wmiOk ? "ok" : "failed", static_cast<unsigned>(scan.steamSlots.size()));
     for (const SteamVirtualPad& sp : scan.steamSlots)
         t.line("  Steam slot %d: %s %04x:%04x, type %s", sp.slot, sp.name.c_str(), sp.vid, sp.pid, sp.type.c_str());
+    t.line("XInput slots: %s", slotsText(scan.slots).c_str());
     static const char* const kAxisNames[] = {"X", "Y", "Z", "Rx", "Ry", "Rz", "Slider0", "Slider1"};
     for (const PadDevice& d : scan.pads) {
         std::string axes;
         for (DiAxis a : d.axes)
             axes += std::string(axes.empty() ? "" : " ") + kAxisNames[static_cast<int>(a)];
         t.line("  \"%s\" %04x:%04x %s, %d buttons, axes %s%s", d.name.c_str(), d.vid, d.pid, d.instance.toString().c_str(),
-               d.buttons, axes.c_str(), d.igPath ? ", IG_ path" : "");
+               d.buttons, axes.c_str(), (std::string(d.igPath ? ", IG_ path" : "") + (d.duplicate ? ", the same controller again" : "") +
+                                         (d.slot >= 0 ? ", XInput slot " + std::to_string(d.slot) : "")).c_str());
     }
     const std::string& db = controllerDatabase(paths.exeDir);
     const auto views = ui::buildPadViews(&scan, {}, 0, profile.ini, db);

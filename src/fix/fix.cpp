@@ -60,6 +60,8 @@ wchar_t g_ini[MAX_PATH], g_dir[MAX_PATH];
 FILE* g_log;
 // Online play couldn't be blocked, so the game is left exactly as it is (see patchCode).
 bool g_unpatched;
+// How far the game has come, for the log.
+enum class Reached { Start, Settings, Device } g_reached;
 
 void logf(const char* f, ...) {
     if (!g_log) return;
@@ -227,7 +229,8 @@ bool hookCall(DWORD at, DWORD from, const void* to, const char* what) {
     return poke(at, now, was, 5, what);
 }
 
-void* hookImport(const char* name, void* to) {
+// The game's own slot for a function it imports by name, or null.
+DWORD* importSlot(const char* name) {
     auto base = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
     auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
     auto d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(
@@ -239,12 +242,18 @@ void* hookImport(const char* name, void* to) {
         for (; n->u1.AddressOfData; n++, f++) {
             if (IMAGE_SNAP_BY_ORDINAL(n->u1.Ordinal)) continue;
             if (strcmp(reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + n->u1.AddressOfData)->Name, name)) continue;
-            void* was = reinterpret_cast<void*>(f->u1.Function);
-            poke(reinterpret_cast<DWORD>(&f->u1.Function), &to, nullptr, 4, name);
-            return was;
+            return reinterpret_cast<DWORD*>(&f->u1.Function);
         }
     }
     return nullptr;
+}
+
+void* hookImport(const char* name, void* to) {
+    DWORD* slot = importSlot(name);
+    if (!slot) return nullptr;
+    void* was = reinterpret_cast<void*>(*slot);
+    poke(reinterpret_cast<DWORD>(slot), &to, nullptr, 4, name);
+    return was;
 }
 
 template <class T> T hookVtable(void* obj, int i, T to) {
@@ -1641,6 +1650,7 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, H
     beforeSwapChain(&mine);
     HRESULT hr = o_CreateDevice(d3d, ad, t, w, fl, &mine, out);
     logf("device %08lx", hr);
+    g_reached = Reached::Device;
     if (FAILED(hr)) return hr;
     IDirect3DDevice9* dev = *out;
     startHdr(dev, &mine);
@@ -1662,6 +1672,9 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, H
 decltype(&Direct3DCreate9) o_Direct3DCreate9;
 IDirect3D9* WINAPI hkDirect3DCreate9(UINT v) {
     IDirect3D9* d = o_Direct3DCreate9(v);
+    static bool said;
+    if (!said || !d) logf("Direct3D 9 %s", d ? "made" : "can't be made: the graphics driver may be too old for DXVK");
+    said = true;
     if (d && !g_unpatched)
         if (auto was = hookVtable(d, 16, CreateDevice)) o_CreateDevice = was;
     return d;
@@ -1890,6 +1903,7 @@ void patchCode() {
         return;
     }
     logf("online play: blocked at start");
+    g_reached = Reached::Settings;
     g_step = 1.0f / (cfg.fps ? cfg.fps : 240);
     bool ok = redirect(0x443d35, 0x1ddc, 0xab4288, &g_noWait, "limiter 1") &
               redirect(0x443dd1, 0x1ddc, 0xab4288, &g_noWait, "limiter 2") &
@@ -1952,9 +1966,10 @@ void patchCode() {
         const BYTE now[] = {0xba, 0x3f, 0, 0, 0x40, 0x39, 0x50, 0x08, 0xeb, 0x03};
         if (poke(0x53bc3c, now, was, 10, "track decals")) logf("track decals: ok");
     }
+    logf("players' controllers: %s", pads::install(hookCall, logf) ? "ok" : "INCOMPLETE");
     logf("skipping the intro: %s, %s", std::string(tl::skipIntroName(cfg.skipIntro)).c_str(),
          intro::install(intro::Skip(cfg.skipIntro), {poke, hookCall, redirect}, logf, cfg.trace) ? "ok" : "INCOMPLETE");
-    if (iniInt(L"Input", L"SteamInput", 1)) {
+    if (iniInt(L"Input", L"SteamInput", 0)) {
         const int gyro = std::max(tl::gyroFromName(iniWord(L"Input", L"Gyro")), 0);
         const bool ok = controls::install({poke, hookCall}, controls::Gyro(gyro), (std::wstring(g_dir) + L"TransformedPatch\\SteamInput").c_str(), logf, cfg.trace);
         logf("controls: gyro %s, %s", std::string(tl::gyroName(gyro)).c_str(), ok ? "ok" : "INCOMPLETE");
@@ -2014,13 +2029,59 @@ void beDpiAware() {
     using Ctx = BOOL(WINAPI*)(HANDLE);
     if (auto f = reinterpret_cast<Ctx>(GetProcAddress(u, "SetProcessDpiAwarenessContext")))
         if (f(HANDLE(-4)) || f(HANDLE(-3))) { logf("dpi: per monitor"); return; }
+    const DWORD why = GetLastError(); // 5: already set, by a compatibility setting of Windows' for the exe
     if (auto f = reinterpret_cast<BOOL(WINAPI*)()>(GetProcAddress(u, "SetProcessDPIAware"))) f();
-    logf("dpi: system");
+    logf("dpi: system (per monitor refused, error %lu)", why);
+}
+
+// ---------------------------------------------------------------- the log's first and last lines
+
+// The launcher finds its game's log by the process number (core/launch_check).
+void logStart() {
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    logf("Transformed Fix %s, pid %lu, %04u-%02u-%02u %02u:%02u:%02u", TL_VERSION, GetCurrentProcessId(), t.wYear, t.wMonth, t.wDay,
+         t.wHour, t.wMinute, t.wSecond);
+    char app[32] = "", layer[128] = "";
+    GetEnvironmentVariableA("SteamAppId", app, sizeof app);
+    GetEnvironmentVariableA("__COMPAT_LAYER", layer, sizeof layer);
+    logf("SteamAppId %s%s%s", *app ? app : "not set: Steam may start the game again without the patch", *layer ? ", compatibility settings " : "", layer);
+}
+
+// The file a function is in, "dxvk\d3d9.dll" for one in the game's folder, else its name alone.
+struct ModuleOf {
+    char name[64] = "nowhere";
+    explicit ModuleOf(const void* at) {
+        HMODULE m;
+        wchar_t path[MAX_PATH] = L"";
+        if (!at || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       reinterpret_cast<LPCWSTR>(at), &m)) return;
+        if (!GetModuleFileNameW(m, path, MAX_PATH)) return;
+        const size_t n = wcslen(g_dir);
+        const wchar_t* last = wcsrchr(path, L'\\');
+        const wchar_t* s = !_wcsnicmp(path, g_dir, n) ? path + n : last ? last + 1 : path;
+        size_t i = 0;
+        for (; s[i] && i < sizeof name - 1; i++) name[i] = s[i] < 128 ? char(s[i]) : '?';
+        name[i] = 0;
+    }
+};
+
+// The process ends. A log that stops at "hooks" is a game that never came to them, and this says why: its DRM wrapper quit
+// for Steam to start it again, or something took the hooks out.
+void logEnd() {
+    if (g_unpatched || !o_GetFolder) return;
+    if (g_reached == Reached::Device) { logf("the game quit"); return; }
+    if (g_reached == Reached::Settings) { logf("the game quit before making its Direct3D device"); return; }
+    const DWORD* folder = importSlot("SHGetFolderPathW");
+    const DWORD* d3d = importSlot("Direct3DCreate9");
+    const bool ours = folder && d3d && *folder == reinterpret_cast<DWORD>(hkGetFolder) && *d3d == reinterpret_cast<DWORD>(hkDirect3DCreate9);
+    logf("the game quit before reading its settings, with the hooks %s", ours ? "in place" : "taken out");
 }
 
 } // namespace
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_DETACH) logEnd();
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(inst);
     GetModuleFileNameW(nullptr, g_dir, MAX_PATH); // the game's folder: this file is in TransformedPatch
@@ -2035,6 +2096,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(0x400000 + reinterpret_cast<IMAGE_DOS_HEADER*>(0x400000)->e_lfanew);
     if (nt->FileHeader.TimeDateStamp != 0x52d66954) return TRUE;
     g_log = _wfopen(lp, L"w");
+    logStart();
     if (!iniInt(L"Patch", L"Enabled", 1)) {
         logf("switched off in TransformedFix.ini");
         return TRUE;
@@ -2047,6 +2109,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     o_Direct3DCreate9 = reinterpret_cast<decltype(o_Direct3DCreate9)>(hookImport("Direct3DCreate9", reinterpret_cast<void*>(hkDirect3DCreate9)));
     if (cfg.padIcons) pad_icons::install(logf);
     data_folder::install(g_dir, hookImport, iniInt(L"Debug", L"Files", 0), logf);
-    logf("hooks: settings %p, d3d9 %p", (void*)o_GetFolder, (void*)o_Direct3DCreate9);
+    logf("hooks: settings %p in %s, d3d9 %p in %s", (void*)o_GetFolder, ModuleOf((void*)o_GetFolder).name,
+         (void*)o_Direct3DCreate9, ModuleOf((void*)o_Direct3DCreate9).name);
     return TRUE;
 }

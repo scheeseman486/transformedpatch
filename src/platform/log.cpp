@@ -4,6 +4,8 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <fcntl.h>
+#include <io.h>
 
 namespace tl::log {
 
@@ -15,6 +17,24 @@ struct Guard {
     ~Guard() { ReleaseSRWLockExclusive(&gLock); }
 };
 FILE* gFile = nullptr;
+
+// Lets another launcher rename the file away while this one still writes, as one watching its game does. A plain fopen
+// doesn't: both would then write over each other in the same file.
+FILE* create(const std::wstring& path) {
+    const HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return nullptr;
+    const int fd = _open_osfhandle(reinterpret_cast<intptr_t>(h), _O_BINARY);
+    if (fd == -1) {
+        CloseHandle(h);
+        return nullptr;
+    }
+    FILE* f = _fdopen(fd, "wb");
+    if (!f)
+        _close(fd);
+    return f;
+}
 } // namespace
 
 double sinceStartMs() {
@@ -32,7 +52,7 @@ void open(const std::wstring& path) {
         return;
     const std::wstring prev = path.substr(0, path.size() - 4) + L".prev.log";
     MoveFileExW(path.c_str(), prev.c_str(), MOVEFILE_REPLACE_EXISTING);
-    gFile = _wfopen(path.c_str(), L"wb");
+    gFile = create(path);
     if (!gFile)
         return;
     SYSTEMTIME t;
@@ -53,6 +73,24 @@ void write(const char* fmt, ...) {
         return;
     std::fprintf(gFile, "[%9.1f] %s\r\n", sinceStartMs(), msg);
     std::fflush(gFile);
+}
+
+void writeNow(const char* fmt, ...) {
+    char msg[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    bool mine = false;
+    for (int i = 0; i < 50 && !(mine = TryAcquireSRWLockExclusive(&gLock)); ++i)
+        Sleep(1);
+    if (!mine)
+        return;
+    if (gFile) {
+        std::fprintf(gFile, "[%9.1f] %s\r\n", sinceStartMs(), msg);
+        std::fflush(gFile);
+    }
+    ReleaseSRWLockExclusive(&gLock);
 }
 
 } // namespace tl::log

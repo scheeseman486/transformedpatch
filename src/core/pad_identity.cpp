@@ -87,12 +87,14 @@ const char* padFamilyName(PadFamily f) {
     }
 }
 
+bool isSteamPad(std::uint16_t vid, std::uint16_t pid) { return vid == 0x28de && pid == 0x11ff; }
+
 const SteamVirtualPad* steamPadFor(std::uint16_t vid, std::uint16_t pid, int igSlot,
                                    const std::vector<SteamVirtualPad>& slots) {
     int slot = -1;
     if (vid == 0x045e && pid == 0x028e)
         slot = igSlot - 1;
-    else if (vid == 0x28de && pid == 0x11ff)
+    else if (isSteamPad(vid, pid))
         slot = igSlot;
     if (slot < 0)
         return nullptr;

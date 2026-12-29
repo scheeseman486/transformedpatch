@@ -27,6 +27,7 @@ public:
     void update();
     // Whether the pad in an XInput slot is on the game's own controls. While Steam hasn't got that far, it's expected to be.
     bool ours(int slot) const;
+    unsigned actions() const;  // the same for all four, a bit each
     bool settled() const;  // it has had its time for that
     const steam::Controller* pad(int slot) const { return client_.inSlot(slot); }
     const steam::Client& client() const { return client_; }

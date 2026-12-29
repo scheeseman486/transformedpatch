@@ -17,6 +17,7 @@ struct Paths {
     std::wstring gameExe() const { return gameDir + L"\\" + kGameExeName; }
     // The runtime patch (Transformed Fix), if it's installed.
     std::wstring patchIni() const { return gameDir + L"\\TransformedFix.ini"; }
+    std::wstring patchLog() const { return gameDir + L"\\TransformedFix.log"; }
     std::wstring patchPlugin() const { return gameDir + L"\\" + kPatchPlugin; }
     std::wstring patchLoader() const { return gameDir + L"\\" + kPatchLoader; }
     // FSR's and DLSS's files and the patch's helper that runs them (docs/TEMPORAL.md).

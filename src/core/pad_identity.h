@@ -27,6 +27,9 @@ std::vector<SteamVirtualPad> parseSteamVirtualPads(std::string_view text);
 // The NN of "IG_NN" in a device path (hex), or -1.
 int igSlotFromPath(std::string_view path);
 
+// Steam's virtual pad under its own model, as Windows and XInput have it.
+bool isSteamPad(std::uint16_t vid, std::uint16_t pid);
+
 // The Steam slot of a virtual pad, or null if this isn't one. Under Proton they are Xbox 360
 // pads (045e:028e) and slot N is IG_(N+1); on Windows, 28de:11ff and slot N is IG_N.
 const SteamVirtualPad* steamPadFor(std::uint16_t vid, std::uint16_t pid, int igSlot,

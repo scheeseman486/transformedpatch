@@ -54,4 +54,11 @@ bool SteamControls::ours(int slot) const {
     return (c && c->ours) || !settled();
 }
 
+unsigned SteamControls::actions() const {
+    unsigned out = 0;
+    for (int slot = 0; slot < 4; ++slot)
+        out |= static_cast<unsigned>(ours(slot)) << slot;
+    return out;
+}
+
 } // namespace tl

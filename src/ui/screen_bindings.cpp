@@ -431,7 +431,7 @@ void drawBindings(Ctx& c) {
     }
 
     // Steam's page for this pad, and what to do if it doesn't open.
-    const bool steamPad = st.steamOn && pad->steamSlot >= 0 && st.profile->patch.enabled && st.profile->patch.steamInput;
+    const bool steamPad = st.steamOn && pad->steamSlot >= 0 && st.profile->patch.nativeSteamInput();
     static const Btn kNorth = Btn::North;
     const auto steamButton = [&](float x, float y, bool north) {
         const char* label = "Change in Steam";
