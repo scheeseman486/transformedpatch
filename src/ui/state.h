@@ -118,6 +118,8 @@ struct AppState {
     bool requestLaunch = false;
     bool requestUnpatched = false;  // start the game without the patch
     bool requestQuit = false;
+    const char* quitWhy = "";        // for the log
+    bool quitByBack = false;         // with back, on the main page
     bool requestWindowMode = false;  // prefs.windowed changed
     unsigned requestIdentify = 0;    // SDL joystick id to rumble
     int requestOpenFolder = 0;       // 1 settings, 2 game, 3 the game's upscalers (made if missing)

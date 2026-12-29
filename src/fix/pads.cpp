@@ -1,7 +1,11 @@
 // The game makes one object per DirectInput device and keeps its instance GUID, the identity the launcher
 // writes to controllers.xml. Each player has a menu pad, which maps one gamepad and, for player 1, the keyboard.
+//
+// An XInput pad is read from the slot with its number, which is only its place in DirectInput's list. If the pad is in
+// another slot, it does nothing, or another pad plays for it. So the players' pads get the number of the slot they're in.
 #include "pads.h"
 #include "platform/steam_pads.h"
+#include "platform/xinput_slots.h"
 
 // The GUIDs come from here, as in the launcher (platform/controllers.cpp).
 #include <initguid.h>
@@ -20,6 +24,8 @@ constexpr DWORD kDirectInput = 0xbc5e90;  // its IDirectInput8A
 constexpr DWORD kStarted = 0xbd0f38, kLead = 0xbd0f3c; // whether someone pressed start, and who
 constexpr DWORD kMenuPadClass = 0x9ef118, kRawPadClass = 0x9efa60, kXInputPadClass = 0x9efcb8;
 constexpr int kKeyboard = 2;  // the game's name for that kind of device; 3 is a gamepad
+constexpr DWORD kXInputGetState = 0x9bb3f0; // the game's import
+constexpr int kNumber = 0x598, kConnected = 0x1b8; // of an XInput pad: the slot it's read from, and whether one was there
 
 template <class T> T at(const void* p, int off = 0) { return *reinterpret_cast<const T*>(static_cast<const BYTE*>(p) + off); }
 template <class T> T global(DWORD a) { return *reinterpret_cast<const T*>(a); }
@@ -39,6 +45,11 @@ unsigned long long g_stamp;
 DWORD g_checked;
 bool g_started;
 Player g_players[4];
+int g_held[4] = {-1, -1, -1, -1}; // the players' XInput pads, in g_known
+tl::XInputSlots g_slots;
+std::string g_slotNote;
+DWORD g_slotsAsked;
+bool g_slotsLogged;
 
 bool gameDevices(BYTE**& first, int& n) {
     const DWORD list = global<DWORD>(kDevices);
@@ -95,11 +106,56 @@ void scan(BYTE** first, int n, void (*log)(const char*, ...)) {
         identify(k);
         const tl::SteamVirtualPad* s = tl::steamPadFor(k.vid, k.pid, k.igSlot, g_steam);
         k.family = tl::padFamily(k.vid, k.pid, s);
-        log("controller %d: %04x:%04x, %s path, %s%s%s", g_count + 1, k.vid, k.pid, k.xinput ? "XInput" : "DirectInput",
+        char slot[32] = "";
+        if (k.xinput) wsprintfA(slot, ", reads slot %d", at<int>(k.object, kNumber));
+        log("controller %d: %04x:%04x, %s path%s, %s%s%s", g_count + 1, k.vid, k.pid, k.xinput ? "XInput" : "DirectInput", slot,
             tl::padFamilyName(k.family), s ? ", Steam Input: " : "", s ? s->name.c_str() : "");
         g_known[g_count++] = k;
     }
     if (!g_count) log("controllers: none");
+}
+
+// The XInput pad of player i, in g_known, or -1. It's there while the player uses the keyboard, too.
+int heldPad(int i) {
+    const BYTE* menu = global<BYTE*>(kMenuPads + i * 4);
+    if (!menu || at<DWORD>(menu) != kMenuPadClass) return -1;
+    const BYTE* map = at<BYTE*>(menu, 0x598);
+    if (!map) return -1;
+    const BYTE *e = at<BYTE*>(map, 0x5a8), *end = at<BYTE*>(map, 0x5ac);
+    if (!e || e >= end) return -1;
+    const BYTE* device = at<BYTE*>(e, 4);
+    for (int k = 0; k < g_count; k++)
+        if (g_known[k].object == device) return g_known[k].xinput ? k : -1;
+    return -1;
+}
+
+void correctSlots(void (*log)(const char*, ...)) {
+    g_slotsAsked = GetTickCount();
+    std::string note;
+    const tl::XInputSlots slots = tl::readXInputSlots(global<tl::XInputGetStateFn>(kXInputGetState), &note);
+    if (!g_slotsLogged || slots != g_slots || note != g_slotNote) {
+        log("XInput slots: %s%s%s%s", tl::slotsText(slots).c_str(), note.empty() ? "" : "; ", note.c_str(),
+            !g_slotsLogged && tl::steamOverlayHere() ? "; Steam's overlay is in the game" : "");
+        g_slotsLogged = true;
+        g_slots = slots;
+        g_slotNote = note;
+    }
+    std::vector<tl::SlotPad> players, listed;
+    std::vector<int> who;
+    for (int k = 0; k < g_count; k++)
+        if (g_known[k].xinput) listed.push_back({g_known[k].vid, g_known[k].pid, at<int>(g_known[k].object, kNumber)});
+    for (int i = 0; i < 4; i++) {
+        const int k = g_held[i];
+        if (k < 0) continue;
+        who.push_back(i);
+        players.push_back({g_known[k].vid, g_known[k].pid, at<int>(g_known[k].object, kNumber)});
+    }
+    const std::vector<int> to = tl::slotsToRead(players, listed, slots);
+    for (size_t n = 0; n < to.size(); n++) {
+        if (to[n] == players[n].number) continue;
+        log("player %d: controller %d is read from slot %d now, not %d", who[n] + 1, g_held[who[n]] + 1, to[n], players[n].number);
+        *reinterpret_cast<int*>(g_known[g_held[who[n]]].object + kNumber) = to[n];
+    }
 }
 
 Player look(int i) {
@@ -132,11 +188,22 @@ void update(void (*log)(const char*, ...)) {
         g_checked = GetTickCount();
         scan(first, n, log);
     }
+    bool moved = stale, lost = false;
+    for (int i = 0; i < 4; i++) {
+        const int k = heldPad(i);
+        moved |= k != g_held[i];
+        g_held[i] = k;
+        lost |= k >= 0 && !at<int>(g_known[k].object, kConnected);
+    }
+    // Slots can change with no word from DirectInput, but then a pad goes missing. Asking an empty slot takes a while.
+    if (moved || (lost && GetTickCount() - g_slotsAsked >= 2000)) correctSlots(log);
     for (int i = 0; i < 4; i++) {
         const Player p = look(i);
         if (p.input == g_players[i].input && p.family == g_players[i].family) continue;
         g_players[i] = p;
-        log("player %d: %s", i + 1, p.input == Input::Pad ? tl::padFamilyName(p.family) : p.input == Input::Keyboard ? "keyboard" : "none");
+        char slot[48] = "";
+        if (g_held[i] >= 0) wsprintfA(slot, ", controller %d, slot %d", g_held[i] + 1, at<int>(g_known[g_held[i]].object, kNumber));
+        log("player %d: %s%s", i + 1, p.input == Input::Pad ? tl::padFamilyName(p.family) : p.input == Input::Keyboard ? "keyboard" : "none", slot);
     }
 }
 

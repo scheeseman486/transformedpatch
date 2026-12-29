@@ -55,4 +55,22 @@ void write(const char* fmt, ...) {
     std::fflush(gFile);
 }
 
+void writeNow(const char* fmt, ...) {
+    char msg[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(msg, sizeof msg, fmt, ap);
+    va_end(ap);
+    bool mine = false;
+    for (int i = 0; i < 50 && !(mine = TryAcquireSRWLockExclusive(&gLock)); ++i)
+        Sleep(1);
+    if (!mine)
+        return;
+    if (gFile) {
+        std::fprintf(gFile, "[%9.1f] %s\r\n", sinceStartMs(), msg);
+        std::fflush(gFile);
+    }
+    ReleaseSRWLockExclusive(&gLock);
+}
+
 } // namespace tl::log

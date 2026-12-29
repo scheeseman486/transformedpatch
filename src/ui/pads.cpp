@@ -39,7 +39,7 @@ std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector
 
     std::vector<SdlPadId> ids;
     for (const SdlPad& s : sdl)
-        ids.push_back({s.vid, s.pid});
+        ids.push_back({s.vid, s.pid, s.slot});
     const std::vector<int> match = matchSdlPads(ids, scan->pads, scan->steamSlots);
     std::vector<const SdlPad*> sdlOf(scan->pads.size(), nullptr);
     int launchingDevice = -1;
@@ -79,6 +79,19 @@ std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector
         out.push_back(std::move(pv));
     }
     return out;
+}
+
+std::string playerText(const PadView& v, const ControllerScan& scan) {
+    std::string t = v.name + (v.sub.empty() ? "" : " (" + v.sub + ")");
+    if (v.device >= 0 && v.device < static_cast<int>(scan.pads.size())) {
+        const PadDevice& d = scan.pads[static_cast<std::size_t>(v.device)];
+        t += ", " + hexModel(d.vid, d.pid) + " " + d.instance.toString();
+        if (d.xinputPath)
+            t += d.slot < 0 ? std::string(d.asleep ? ", not connected" : ", XInput slot unknown") : ", XInput slot " + std::to_string(d.slot);
+        if (d.xinputPath && d.slot != d.number)
+            t += ", the game starts with slot " + std::to_string(d.number);
+    }
+    return t + (v.limited ? ", limited" : "") + (v.bind.layoutKnown ? "" : ", unknown layout");
 }
 
 std::string controllersXmlFor(const std::vector<PadView>& views, const Profile& profile) {

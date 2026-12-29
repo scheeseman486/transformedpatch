@@ -146,13 +146,15 @@ std::string diagnosticsReport(const Profile& profile) {
            !scan.wmiAsked ? "not needed" : scan.wmiOk ? "ok" : "failed", static_cast<unsigned>(scan.steamSlots.size()));
     for (const SteamVirtualPad& sp : scan.steamSlots)
         t.line("  Steam slot %d: %s %04x:%04x, type %s", sp.slot, sp.name.c_str(), sp.vid, sp.pid, sp.type.c_str());
+    t.line("XInput slots: %s", slotsText(scan.slots).c_str());
     static const char* const kAxisNames[] = {"X", "Y", "Z", "Rx", "Ry", "Rz", "Slider0", "Slider1"};
     for (const PadDevice& d : scan.pads) {
         std::string axes;
         for (DiAxis a : d.axes)
             axes += std::string(axes.empty() ? "" : " ") + kAxisNames[static_cast<int>(a)];
         t.line("  \"%s\" %04x:%04x %s, %d buttons, axes %s%s", d.name.c_str(), d.vid, d.pid, d.instance.toString().c_str(),
-               d.buttons, axes.c_str(), d.igPath ? ", IG_ path" : "");
+               d.buttons, axes.c_str(), (std::string(d.igPath ? ", IG_ path" : "") + (d.duplicate ? ", the same controller again" : "") +
+                                         (d.slot >= 0 ? ", XInput slot " + std::to_string(d.slot) : "")).c_str());
     }
     const std::string& db = controllerDatabase(paths.exeDir);
     const auto views = ui::buildPadViews(&scan, {}, 0, profile.ini, db);

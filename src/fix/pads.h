@@ -10,7 +10,8 @@ struct Player {
     tl::PadFamily family = tl::PadFamily::Xbox;  // for a pad
 };
 
-// Once a frame, on the game's own thread. Looks at the players' devices, and logs each change.
+// Once a frame, on the game's own thread. Looks at the players' devices, and logs each change. Has the game read each
+// player's XInput pad from the slot it's in.
 void update(void (*log)(const char*, ...));
 // Player 0-3, as of the last update. The game itself moves the first player between pad and keyboard
 // with whichever was used last.

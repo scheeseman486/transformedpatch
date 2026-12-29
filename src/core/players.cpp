@@ -45,12 +45,17 @@ PadWarnings warningsFor(const PadDevice& d, const BindResult& r, bool wmiWorks) 
 
 std::vector<int> playerOrder(const std::vector<PadDevice>& pads, int launching) {
     std::vector<int> order;
-    if (launching >= 0 && launching < static_cast<int>(pads.size()))
-        order.push_back(launching);
-    for (int pass = 0; pass < 2; ++pass)
-        for (int i = 0; i < static_cast<int>(pads.size()); ++i)
-            if (pads[static_cast<std::size_t>(i)].xinputPath == (pass == 0) && i != launching)
-                order.push_back(i);
+    for (int i = 0; i < static_cast<int>(pads.size()); ++i)
+        if (!pads[static_cast<std::size_t>(i)].duplicate)
+            order.push_back(i);
+    auto rank = [&](int i) {
+        const PadDevice& p = pads[static_cast<std::size_t>(i)];
+        if (i == launching)
+            return -1;
+        // Slot unknown: as listed, which is how the game numbers them.
+        return p.asleep ? 6 : !p.xinputPath ? 5 : p.slot >= 0 ? p.slot : 4;
+    };
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return rank(a) < rank(b); });
     if (order.size() > 4)
         order.resize(4);
     return order;
@@ -172,14 +177,18 @@ std::vector<int> matchSdlPads(const std::vector<SdlPadId>& sdl, const std::vecto
     std::vector<bool> taken(devices.size(), false);
     auto take = [&](std::size_t s, auto&& fits) {
         for (std::size_t d = 0; d < devices.size(); ++d)
-            if (!taken[d] && fits(devices[d])) {
+            if (!taken[d] && !devices[d].duplicate && fits(devices[d])) {
                 taken[d] = true;
                 out[s] = static_cast<int>(d);
                 return;
             }
     };
     for (std::size_t s = 0; s < sdl.size(); ++s)
-        take(s, [&](const PadDevice& d) { return d.vid == sdl[s].vid && d.pid == sdl[s].pid; });
+        if (sdl[s].slot >= 0)
+            take(s, [&](const PadDevice& d) { return d.slot == sdl[s].slot; });
+    for (std::size_t s = 0; s < sdl.size(); ++s)
+        if (out[s] < 0)
+            take(s, [&](const PadDevice& d) { return d.vid == sdl[s].vid && d.pid == sdl[s].pid; });
     for (std::size_t s = 0; s < sdl.size(); ++s)
         if (out[s] < 0 && sdl[s].vid == 0x28de && sdl[s].pid == 0x11ff)
             take(s, [&](const PadDevice& d) { return steamPadFor(d, slots) != nullptr; });

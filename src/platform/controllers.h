@@ -3,6 +3,7 @@
 // enumeration and the game's own XInput test, in this process's environment.
 
 #include "core/binder.h"
+#include "core/pad_slots.h"
 #include "core/players.h"
 
 #include <string>
@@ -12,6 +13,7 @@ namespace tl {
 
 struct ControllerScan {
     std::vector<PadDevice> pads;  // DirectInput game controllers, in enumeration order
+    XInputSlots slots;            // as this process sees them; the game may differ (platform/xinput_slots.h)
     bool directInputOk = false;
     // The XInput test could run, or wasn't needed (no pad has an IG_ path): then it's
     // assumed to work, which is the usual case on Windows and under Proton.

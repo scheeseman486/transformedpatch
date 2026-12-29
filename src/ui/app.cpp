@@ -197,6 +197,7 @@ private:
     void startBackgroundWork();
     void refreshPads();
     void rebuildPads();
+    std::string sdlPadText(SDL_JoystickID id);
     void requestScan(Uint64 delayMs);
     void startScan();
     bool listenEvent(const SDL_Event& e);
@@ -257,6 +258,8 @@ private:
     FrameInput in_;
     std::map<SDL_JoystickID, SDL_Gamepad*> gamepads_;
     SDL_JoystickID lastPad_ = 0;
+    std::string padsLogged_;  // the last list of controllers in the log
+    std::string backBy_;      // what back was last pressed on, for the log
     // DirectInput scans (docs/PLAN.md §5): on the worker, again after hotplug.
     ControllerScan scan_;
     bool scanned_ = false;
@@ -690,7 +693,30 @@ void App::refreshPads() {
     SDL_free(ids);
     if (lastPad_ && !gamepads_.count(lastPad_))
         lastPad_ = 0;
+    std::string seen;
+    for (const auto& [id, g] : gamepads_)
+        seen += "\n  " + sdlPadText(id);
+    if (seen != padsLogged_) {
+        padsLogged_ = seen;
+        log::write("SDL sees %u controller(s)", static_cast<unsigned>(gamepads_.size()));
+        for (const auto& [id, g] : gamepads_)
+            log::write("  %s", sdlPadText(id).c_str());
+    }
     rebuildPads();
+}
+
+// For the log: "DualSense 054c:0ce6, Steam Input, XInput slot 0".
+std::string App::sdlPadText(SDL_JoystickID id) {
+    const auto it = gamepads_.find(id);
+    if (it == gamepads_.end())
+        return "unknown";
+    const char* name = SDL_GetGamepadName(it->second);
+    const char* path = SDL_GetGamepadPath(it->second);
+    const int slot = slotFromSdlPath(path ? path : "");
+    char ids[16];
+    std::snprintf(ids, sizeof ids, " %04x:%04x", SDL_GetGamepadVendor(it->second), SDL_GetGamepadProduct(it->second));
+    return (name ? name : "Controller") + std::string(ids) + (SDL_GetGamepadSteamHandle(it->second) ? ", Steam Input" : "") +
+           (slot >= 0 ? ", XInput slot " + std::to_string(slot) : "");
 }
 
 void App::rebuildPads() {
@@ -704,6 +730,8 @@ void App::rebuildPads() {
         s.name = name ? name : "Controller";
         s.family = familyOf(SDL_GetGamepadType(g));
         s.steamHandle = SDL_GetGamepadSteamHandle(g) != 0;
+        const char* path = SDL_GetGamepadPath(g);
+        s.slot = slotFromSdlPath(path ? path : "");
         sdl.push_back(std::move(s));
     }
     const unsigned launching = prof_.prefs.launchingPadIsPlayer1 ? lastPad_ : 0;
@@ -1022,6 +1050,7 @@ void App::handleEvent(const SDL_Event& e) {
     switch (e.type) {
     case SDL_EVENT_QUIT:
         st_.requestQuit = true;
+        st_.quitWhy = "the window was closed, or the system asked";
         break;
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
         refreshUpscalers();  // back from putting Nvidia's file in place
@@ -1067,6 +1096,7 @@ void App::handleEvent(const SDL_Event& e) {
             (down ? in_.mousePressed : in_.mouseReleased) = true;
         } else if (e.button.button == SDL_BUTTON_X1 && down) {
             in_.back = true;
+            backBy_ = "the mouse";
         }
         redraw_ = 2;
         break;
@@ -1092,7 +1122,10 @@ void App::handleEvent(const SDL_Event& e) {
         case SDLK_KP_ENTER:
         case SDLK_SPACE: in_.accept = true; break;
         case SDLK_ESCAPE:
-        case SDLK_BACKSPACE: in_.back = true; break;
+        case SDLK_BACKSPACE:
+            in_.back = true;
+            backBy_ = SDL_GetKeyName(e.key.key);
+            break;
         case SDLK_DELETE: in_.del = true; break;
         case SDLK_PAGEUP: in_.pagePrev = true; break;
         case SDLK_PAGEDOWN: in_.pageNext = true; break;
@@ -1125,7 +1158,10 @@ void App::handleEvent(const SDL_Event& e) {
         case SDL_GAMEPAD_BUTTON_DPAD_LEFT: navPressed(NavDir::Left, 2); break;
         case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: navPressed(NavDir::Right, 2); break;
         case SDL_GAMEPAD_BUTTON_SOUTH: in_.accept = true; break;
-        case SDL_GAMEPAD_BUTTON_EAST: in_.back = true; break;
+        case SDL_GAMEPAD_BUTTON_EAST:
+            in_.back = true;
+            backBy_ = "a controller, " + sdlPadText(e.gbutton.which);
+            break;
         case SDL_GAMEPAD_BUTTON_WEST: in_.west = true; break;
         case SDL_GAMEPAD_BUTTON_NORTH: in_.north = true; break;
         case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: in_.pagePrev = true; break;
@@ -1397,6 +1433,8 @@ void App::launch(bool unpatched) {
         log::write("launch: keyboard as Player 1");
     else
         log::write("launch: %u player(s)", players);
+    for (std::size_t i = 0; i < st_.pads.size(); ++i)
+        log::write("player %u: %s", static_cast<unsigned>(i + 1), playerText(st_.pads[i], scan_).c_str());
     // The game gets the screen to itself: no window, no GPU context left behind.
     SDL_HideWindow(window_);
     std::string error;
@@ -1519,6 +1557,8 @@ void App::applyRequests() {
     }
     if (st_.requestQuit) {
         st_.requestQuit = false;
+        log::write("closing: %s%s%s", st_.quitWhy, st_.quitByBack ? ", on " : "", st_.quitByBack ? backBy_.c_str() : "");
+        st_.quitByBack = false;
         if (importThread_) {
             // Closing cancels the import, which puts everything back first.
             import_->progress.cancel = true;
@@ -1674,6 +1714,7 @@ int App::run() {
         return screenshot();
 
     if (!createWindow()) {
+        log::write("closing: no window");
         shutdown();
         return 1;
     }

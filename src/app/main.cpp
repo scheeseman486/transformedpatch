@@ -6,6 +6,7 @@
 #include "core/options.h"
 #include "launch/game_launcher.h"
 #include "platform/controllers.h"
+#include "platform/crash.h"
 #include "platform/display.h"
 #include "platform/log.h"
 #include "platform/paths.h"
@@ -30,6 +31,7 @@ void useParentConsole() {
 }
 
 void openLog(const tl::Paths& paths) {
+    tl::logCrashes();
     tl::win::ensureDir(paths.sartDir);
     tl::log::open(paths.logFile());
 }
@@ -40,8 +42,7 @@ std::string controllersNow(const tl::Profile& profile) {
     const auto views =
         tl::ui::buildPadViews(&scan, {}, 0, profile.ini, tl::controllerDatabase(profile.paths.exeDir));
     for (std::size_t i = 0; i < views.size(); ++i)
-        tl::log::write("player %u: %s%s%s", static_cast<unsigned>(i + 1), views[i].name.c_str(),
-                       views[i].limited ? " (limited)" : "", views[i].bind.layoutKnown ? "" : " (unknown layout)");
+        tl::log::write("player %u: %s", static_cast<unsigned>(i + 1), tl::ui::playerText(views[i], scan).c_str());
     return tl::ui::controllersXmlFor(views, profile);
 }
 
@@ -117,17 +118,7 @@ int runLaunch(const tl::Options& opts) {
     return 0;
 }
 
-} // namespace
-
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    std::vector<std::wstring> args;
-    for (int i = 1; i < argc; ++i)
-        args.emplace_back(argv[i]);
-    LocalFree(argv);
-    const tl::Options opts = tl::parseOptions(args);
-
+int run(const tl::Options& opts) {
     switch (opts.command) {
     case tl::Command::Version:
         useParentConsole();
@@ -148,4 +139,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         return runReport(opts);
     }
     return 0;
+}
+
+} // namespace
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    std::vector<std::wstring> args;
+    for (int i = 1; i < argc; ++i)
+        args.emplace_back(argv[i]);
+    LocalFree(argv);
+    const int rc = run(tl::parseOptions(args));
+    // Without this line the launcher crashed or was ended from outside.
+    tl::log::write("done, exit code %d", rc);
+    return rc;
 }

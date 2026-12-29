@@ -198,8 +198,10 @@ void drawMain(Ctx& c) {
             p.ring(q, 14);
         p.icon(Icon::Power, q.x + 24, q.cy() - 14, 28, col::Ink2, 1.9f);
         p.text(Font::Display, 28, q.x + 24 + 28 + 20, q.y, col::Ink2, "Quit", 0, q.h);
-        if (s.activated)
+        if (s.activated) {
             st.requestQuit = true;
+            st.quitWhy = "Quit was chosen";
+        }
     }
     y += 60 + 26;
 
@@ -229,8 +231,11 @@ void drawMain(Ctx& c) {
         chip(c, r, static_cast<int>(i), chips[i].name, chips[i].warn, hovered);
     }
 
-    if (c.ui.input().back)
+    if (c.ui.input().back) {
         st.requestQuit = true;
+        st.quitWhy = "back was pressed on the main page";
+        st.quitByBack = true;
+    }
     static const Hint kHints[] = {
         {Btn::Dpad, "Navigate"}, {Btn::South, "Select"}, {Btn::East, "Quit"}, {Btn::Menu, "Launch"}};
     hintBar(c, kHints);
