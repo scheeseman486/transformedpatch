@@ -26,7 +26,8 @@ struct PadWarnings {
 PadWarnings warningsFor(const PadDevice& d, const BindResult& r, bool wmiWorks);
 
 // Player order (docs/PLAN.md §5, point 5): the launching pad first when asked, then
-// XInput-path pads in enumeration order (their XInput slots), then the rest. At most 4.
+// XInput-path pads by their XInput slots, then the rest, and pads that are asleep last. A
+// controller that is listed several times counts once (core/pad_slots.h). At most 4.
 std::vector<int> playerOrder(const std::vector<PadDevice>& pads, int launching);
 
 // DirectInput's system keyboard (GUID_SysKeyboard): the device a keyboard player is bound
@@ -64,10 +65,11 @@ ControllerConfig makeControllerConfig(const std::vector<PlayerBinding>& players,
 // SDL's view of a pad, to find its DirectInput device.
 struct SdlPadId {
     std::uint16_t vid = 0, pid = 0;
+    int slot = -1;  // its XInput slot, if SDL reads it through XInput
 };
-// For each SDL pad, the index of its DirectInput device, or -1. Same VID/PID pairs up in
-// order; Steam's virtual pads (28de:11ff to SDL on Windows) pair with the Xbox 360 pads
-// that carry a Steam slot.
+// For each SDL pad, the index of its DirectInput device, or -1. The same XInput slot is the
+// same pad. Else the same VID/PID pairs up in order; Steam's virtual pads (28de:11ff to SDL
+// on Windows) pair with the Xbox 360 pads that carry a Steam slot.
 std::vector<int> matchSdlPads(const std::vector<SdlPadId>& sdl, const std::vector<PadDevice>& devices,
                               const std::vector<SteamVirtualPad>& slots);
 

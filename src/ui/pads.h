@@ -16,6 +16,7 @@ struct SdlPad {
     std::string name;
     PadFamily family = PadFamily::Xbox;
     bool steamHandle = false;
+    int slot = -1;  // its XInput slot, if SDL reads it through XInput
 };
 
 // Player order. `scan` is null until the first scan is back: the views then come from SDL
@@ -25,6 +26,11 @@ std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector
                                    const Ini& ini, const std::string& db, unsigned actions = 0);
 bool hasCustomBindings(const std::vector<PadView>& views, const Ini& ini);  // on a pad that comes through Steam Input
 
+// For the log: "DualSense (Steam Input), 045e:028e {instance}, XInput slot 0".
+std::string playerText(const PadView& v, const ControllerScan& scan);
+
+// Whom controllersXmlFor gives which pad, or the keyboard, for the patch (core/pad_slots.h).
+std::string plannedPadsFor(const std::vector<PadView>& views, const ControllerScan& scan, const Profile& profile);
 // controllers.xml for these pads; Player 1 also gets the keyboard, unless that is switched off.
 std::string controllersXmlFor(const std::vector<PadView>& views, const Profile& profile);
 
