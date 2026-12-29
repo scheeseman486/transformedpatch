@@ -667,7 +667,7 @@ void App::startScan() {
             rebuildPads();
             if (launchWaiting_ && !scanDue_) {
                 launchWaiting_ = false;
-                st_.requestLaunch = true;
+                (launchUnpatched_ ? st_.requestUnpatched : st_.requestLaunch) = true;
             }
         });
     });
