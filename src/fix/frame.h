@@ -25,6 +25,7 @@ struct Raw {
     HRESULT(STDMETHODCALLTYPE* CreateTexture)(IDirect3DDevice9*, UINT, UINT, UINT, DWORD, D3DFORMAT, D3DPOOL, IDirect3DTexture9**, HANDLE*);
     HRESULT(STDMETHODCALLTYPE* SetTexture)(IDirect3DDevice9*, DWORD, IDirect3DBaseTexture9*);
     HRESULT(STDMETHODCALLTYPE* SetSamplerState)(IDirect3DDevice9*, DWORD, D3DSAMPLERSTATETYPE, DWORD);
+    HRESULT(STDMETHODCALLTYPE* DrawIndexed)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT);
     HRESULT(STDMETHODCALLTYPE* DrawUP)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT);
     HRESULT(STDMETHODCALLTYPE* DrawIndexedUP)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT);
     HRESULT(STDMETHODCALLTYPE* CreateVertexShader)(IDirect3DDevice9*, const DWORD*, IDirect3DVertexShader9**);
@@ -84,6 +85,22 @@ void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* s
           const float (&c)[16], bool inScene, const RECT* part = nullptr, DWORD smooth = 0, const float (*more)[16] = nullptr, UINT blocks = 1, // more: c4 to c7, and on from there
           IDirect3DSurface9* depth = nullptr, // the shader's own distances go there, and `to`, which is as large, stays as it is
           DWORD channels = 15);
+
+// While there is one of these, the device is ours: within a scene, without blending. Then everything is as the game had it.
+// Works without a back buffer of our own too.
+class Ours {
+    IDirect3DDevice9* const dev_;
+    IDirect3DStateBlock9* const state_;
+    IDirect3DSurface9 *rt_[4] = {}, *ds_ = nullptr;
+
+public:
+    explicit Ours(IDirect3DDevice9* dev);
+    ~Ours();
+    explicit operator bool() const { return state_; }
+    void to(IDirect3DSurface9* picture, IDirect3DSurface9* depth = nullptr);
+    void from(DWORD stage, IDirect3DBaseTexture9* t, bool smooth);
+    void draw(const RECT& part, UINT w, UINT h); // with the pixel shader that is set. The picture's size
+};
 
 enum class View { None, Luminance, Motion };
 

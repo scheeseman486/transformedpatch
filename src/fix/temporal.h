@@ -11,7 +11,8 @@
 
 namespace temporal {
 
-// Hooks the one place where the engine hands a camera's projection to its renderer. Does nothing until want(true).
+// Hooks the one place where the engine hands a camera's projection to its renderer. Until want(true), it only passes on what the
+// wheels need to know (wheels.h).
 bool install(const motion::Patch& patch, frame::Log log);
 void want(bool on); // between frames. Needs motion vectors, and frame::Wants::own
 bool on();

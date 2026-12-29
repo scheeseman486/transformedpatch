@@ -3,6 +3,7 @@
 #include "scaled.h"
 #include "shaders.h"
 #include "upscale.h"
+#include "wheels.h"
 
 #include <math.h>
 #include <string.h>
@@ -58,15 +59,20 @@ const auto o_SetProjection = reinterpret_cast<SetProjection>(0x420c80);
 // antialiasing in the last frame are moved: without it, moving would show.
 void __cdecl setProjection(BYTE* renderer, const float* projection) {
     const DWORD* const lens = *static_cast<DWORD* const*>(__builtin_frame_address(0)); // the game's function that called this
+    const float* const view = reinterpret_cast<const float*>(renderer + 0x7f0);
+    const bool solid = lens[1] == 0x63d368, last = lens[1] == 0x637413;
+    if (solid) wheels::sceneStarts(view, projection);
+    if (last) {
+        wheels::lastStage(view);
+        motion::lastStage();
+    }
     if (!g_on) return o_SetProjection(renderer, projection);
     const DWORD now = frameNumber();
     if (now != g_frame) {
         g_frame = now;
         g_movedCount = g_solid = 0;
     }
-    const float* const view = reinterpret_cast<const float*>(renderer + 0x7f0);
-    if (lens[1] == 0x637413) motion::lastStage();
-    if (lens[1] == 0x63d368 && g_solid < kViews) {
+    if (solid && g_solid < kViews) {
         memcpy(g_lenses[g_solid].view, view, sizeof g_lenses[0].view);
         memcpy(g_lenses[g_solid].projection, projection, sizeof g_lenses[0].projection);
         const History& h = g_history[g_solid++];
@@ -186,6 +192,7 @@ void resolve(IDirect3DDevice9* dev, const Scene& scene) {
             h.frame = frameNumber();
         }
         scaled::finish(dev, done, scene.shift.jitterX / across, scene.shift.jitterY / down);
+        wheels::blur(dev, whole, done && scaled::on() ? 0 : scene.shift.jitterX, done && scaled::on() ? 0 : scene.shift.jitterY); // the generated picture gets them too
         upscale::finished(dev, whole);
         frame::drop(colour);
         frame::drop(target);

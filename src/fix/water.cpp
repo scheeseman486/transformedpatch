@@ -1,6 +1,7 @@
 #include "water.h"
 
 #include "frame.h"
+#include "motion.h"
 
 #include <string.h>
 #include <algorithm>
@@ -86,6 +87,10 @@ void __stdcall build(BYTE* game, float* view, float* planes, float detail, int* 
         g_last = reinterpret_cast<Point*>(g_own + kVertices * kGameStride);
     }
     const UINT first = *vertices;
+    if (!motion::on()) { // nobody asks where it was
+        g_built.clear();
+        return original(game, view, planes, detail, vertices, indices, buffer, triangles, finest);
+    }
     original(game, view, planes, detail, vertices, indices, g_own ? g_own : buffer, triangles, finest);
     const UINT count = *vertices - first;
     if (!g_own || first + count > kVertices) return;

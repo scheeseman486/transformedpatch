@@ -7,6 +7,7 @@
 #include "slots.h"
 #include "temporal.h"
 #include "water.h"
+#include "wheels.h"
 
 #include <math.h>
 #include <string.h>
@@ -476,7 +477,15 @@ void startView(IDirect3DDevice9* dev) {
 
 
 void __fastcall drawCommand(void* model, void*, void* renderer, BYTE* context) {
-    if (!g_on) return o_Draw(model, renderer, context);
+    if (!g_on) {
+        if (!g_rt[2] || !wheels::on()) return o_Draw(model, renderer, context);
+        g_model = {static_cast<BYTE*>(model), context};
+        g_world = nullptr;
+        g_in = true;
+        o_Draw(model, renderer, context);
+        g_in = false;
+        return;
+    }
     if (!g_sceneKnown) findScene(*reinterpret_cast<IDirect3DDevice9**>(0xe99054));
     if (g_shadows) {
         g_model = {static_cast<BYTE*>(model), context};
@@ -538,10 +547,8 @@ void __fastcall verticesCommand(void* model, void*, void* renderer, BYTE* contex
 // kList: where the caller has its list of entities.
 template <int kList> void __fastcall drawMany(void* model, void*, void* renderer, UINT n, BYTE* records, UINT pass) {
     const DWORD callers = *static_cast<const DWORD*>(__builtin_frame_address(0));
-    if (g_on) {
-        g_batch = {*reinterpret_cast<BYTE* const**>(callers - kList), n, nullptr};
-        if (!g_sceneKnown) findScene(*reinterpret_cast<IDirect3DDevice9**>(0xe99054));
-    }
+    g_batch = {*reinterpret_cast<BYTE* const**>(callers - kList), n, nullptr};
+    if (g_on && !g_sceneKnown) findScene(*reinterpret_cast<IDirect3DDevice9**>(0xe99054));
     reinterpret_cast<void(__thiscall*)(void*, void*, UINT, BYTE*, UINT)>(0x426840)(model, renderer, n, records, pass);
     // After the first draw, when the view is known: where every entity is, for those that change their model next frame.
     if (g_on && g_scene != Scene::None && g_view >= 0)
@@ -549,10 +556,8 @@ template <int kList> void __fastcall drawMany(void* model, void*, void* renderer
     g_batch = {};
 }
 void __fastcall drawOne(void* model, void*, void* renderer, BYTE* matrix, UINT pass, UINT mask, UINT more) {
-    if (g_on) {
-        g_batch = {nullptr, 0, matrix - 0x30};
-        if (!g_sceneKnown) findScene(*reinterpret_cast<IDirect3DDevice9**>(0xe99054));
-    }
+    g_batch = {nullptr, 0, matrix - 0x30};
+    if (g_on && !g_sceneKnown) findScene(*reinterpret_cast<IDirect3DDevice9**>(0xe99054));
     reinterpret_cast<void(__thiscall*)(void*, void*, BYTE*, UINT, UINT, UINT)>(0x421e10)(model, renderer, matrix, pass, mask, more);
     if (g_on && g_scene != Scene::None && g_view >= 0) remember({reinterpret_cast<DWORD>(matrix - 0x30), 0, 0, 0, DWORD(g_view)}, rows(reinterpret_cast<const float*>(matrix)));
     g_batch = {};
@@ -702,14 +707,23 @@ bool startWater(IDirect3DDevice9* dev) {
     return true;
 }
 
-// Antialiasing, before the first particle of a view. Everything solid, water and see-through models are drawn by then.
+// Antialiasing and the blur of wheels, before the first particle of a view. Everything solid, water and see-through models are drawn by then.
 void smooth(IDirect3DDevice9* dev) {
     g_waiting = nullptr; // first, as this sets targets itself
-    if (g_view >= 0) {
+    const bool resolves = g_on && temporal::on();
+    temporal::Shift shift = {};
+    if (resolves && g_view >= 0) {
         View& v = g_views[g_view];
+        shift = v.shift;
         v.smoothed = frameNumber();
         temporal::resolve(dev, {g_view, v.before == v.frame - 1, g_target->texture, g_depth, v.shift});
     }
+    if (wheels::on()) {
+        IDirect3DTexture9* scene = temporal::textureOf(g_rt[0]);
+        wheels::blur(dev, scene, shift.jitterX, shift.jitterY); // unless that is done (temporal.cpp)
+        frame::drop(scene);
+    }
+    if (!resolves) return;
     g_smoothed = g_rt[0]; // the game's own, if this one was drawn smaller
     if (g_sceneKnown) temporal::mipBias(dev, false);
     else findScene(dev);
@@ -867,6 +881,28 @@ void endLayer(IDirect3DDevice9* dev) {
     g_lowOurs = g_highOurs = g_layerOurs = false;
 }
 
+bool seeThrough(IDirect3DDevice9* dev) {
+    DWORD blends = 0, colour = 0; // water also has a draw that only sets distances, before the sky
+    dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &blends);
+    dev->GetRenderState(D3DRS_COLORWRITEENABLE, &colour);
+    return blends && colour;
+}
+
+// For wheels.h, with motion vectors or without.
+void lookForWheel(IDirect3DDevice9* dev, const wheels::Points& points) {
+    if (!g_in || !g_world || !g_rt[2]) return;
+    BYTE* const context = g_model.context;
+    if (!g_batch.one && at<BYTE*>(context, 0xe8) != at<BYTE*>(context, 0xc8)) return; // one of many copies
+    WORD number;
+    if (const void* const entity = entityOf(g_world, number)) wheels::drawn(dev, {entity, g_model.model, at<void*>(context, 0xf0), DWORD(at<BYTE*>(context, 0xd0) - at<BYTE*>(context, 0xcc)), g_world, points});
+}
+
+// All there is to do without motion vectors.
+void startPlain(IDirect3DDevice9* dev) {
+    UINT first;
+    if (!g_in && g_waiting && g_waiting == g_rt[0] && seeThrough(dev) && !water::drawing(dev, &first)) smooth(dev);
+}
+
 void start(IDirect3DDevice9* dev) {
     if (!g_sceneKnown) findScene(dev);
     if (g_shadows) return mark(dev);
@@ -880,11 +916,8 @@ void start(IDirect3DDevice9* dev) {
         if (!g_sceneKnown) findScene(dev);
         if (g_scene != Scene::None && startWater(dev)) return;
         solid = g_scene == Scene::Solid;
-        if (temporal::on() && g_scene == Scene::Forward && g_view >= 0) {
-            DWORD blends = 0, colour = 0; // water also has a draw that only sets distances, before the sky
-            dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &blends);
-            dev->GetRenderState(D3DRS_COLORWRITEENABLE, &colour);
-            if (blends && colour) endOfScene(dev);
+        if ((temporal::on() || wheels::on()) && g_scene == Scene::Forward && g_view >= 0) {
+            if (g_waiting && seeThrough(dev)) endOfScene(dev);
             if (g_rt[0] == g_smoothed && g_views[g_view].smoothed == frameNumber()) return drawLate(dev);
         }
         if (g_slot) mask(dev, 0); // particles leave the motion of what is behind them
@@ -922,7 +955,11 @@ void start(IDirect3DDevice9* dev) {
 
 } // namespace
 
-Draw::Draw(IDirect3DDevice9* d) : dev(d) {
+Draw::Draw(IDirect3DDevice9* d, const wheels::Points* points) : dev(d) {
+    if (wheels::on()) {
+        if (points) lookForWheel(dev, *points);
+        if (!g_on) startPlain(dev);
+    }
     if (!g_on) return;
     start(dev);
     if (g_rt[0] && g_rt[0] == frame::backBuffer()) overlay::start(dev);
@@ -935,6 +972,7 @@ bool Draw::again() {
 }
 
 Draw::~Draw() { // the game keeps track of layouts itself, and sets one only when it changes
+    wheels::afterDraw(dev);
     overlay::end(dev);
     g_repeats = false;
     if (g_layerOurs) endLayer(dev);
@@ -1011,7 +1049,7 @@ void attach(IDirect3DDevice9* dev, void (*patch)(void** at, void* to)) {
 void endScene(IDirect3DDevice9* dev) { endOfScene(dev); }
 
 void lastStage() {
-    if (!g_on || g_view < 0) return;
+    if (g_on ? g_view < 0 : !wheels::on()) return;
     g_waiting = g_rt[0];
     g_smoothed = nullptr;
 }
@@ -1042,6 +1080,7 @@ Counts counts() {
 
 void release() {
     water::release();
+    wheels::release();
     particles::release();
     temporal::release();
     g_slot = 0; // a reset unbinds everything

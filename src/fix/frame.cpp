@@ -165,6 +165,7 @@ IDirect3DSurface9* g_read[3]; // the last of those on its way back, a few frames
 UINT g_readAt;
 float g_measured[2];
 IDirect3DStateBlock9* g_saved;
+IDirect3DStateBlock9* g_savedForOurs; // when there's no back buffer of ours, and so no other
 
 // The game's finished pictures and ours that stand in for them, each at the game's size: in split-screen every player's
 // view has a set of its own.
@@ -208,38 +209,71 @@ void Picture::free() {
     drop(texture);
 }
 
+Ours::Ours(IDirect3DDevice9* dev) : dev_(dev), state_(g_saved ? g_saved : g_savedForOurs || SUCCEEDED(dev->CreateStateBlock(D3DSBT_ALL, &g_savedForOurs)) ? g_savedForOurs : nullptr) {
+    if (!state_) return;
+    motion::putAway(dev); // or it would be put back as if it were the game's
+    for (int i = 0; i < 4; i++) dev->GetRenderTarget(i, &rt_[i]);
+    dev->GetDepthStencilSurface(&ds_);
+    state_->Capture();
+    const struct { D3DRENDERSTATETYPE s; DWORD v; } rs[] = {
+        {D3DRS_ZFUNC, D3DCMP_ALWAYS}, {D3DRS_ALPHABLENDENABLE, 0}, {D3DRS_ALPHATESTENABLE, 0}, {D3DRS_STENCILENABLE, 0},
+        {D3DRS_SCISSORTESTENABLE, 0}, {D3DRS_CULLMODE, D3DCULL_NONE}, {D3DRS_COLORWRITEENABLE, 15},
+        {D3DRS_SRGBWRITEENABLE, 0}, {D3DRS_FILLMODE, D3DFILL_SOLID}, {D3DRS_CLIPPLANEENABLE, 0}};
+    for (auto& r : rs) dev->SetRenderState(r.s, r.v);
+    raw.SetVertexShader(dev, nullptr);
+}
+
+Ours::~Ours() {
+    if (!state_) return;
+    for (int i = 0; i < 4; i++) {
+        if (i || rt_[0]) dev_->SetRenderTarget(i, rt_[i]);
+        drop(rt_[i]);
+    }
+    dev_->SetDepthStencilSurface(ds_);
+    drop(ds_);
+    state_->Apply();
+}
+
+void Ours::to(IDirect3DSurface9* picture, IDirect3DSurface9* depth) {
+    dev_->SetDepthStencilSurface(nullptr); // it may be smaller than the new target
+    dev_->SetRenderTarget(0, picture);
+    for (int i = 1; i < 4; i++) dev_->SetRenderTarget(i, nullptr);
+    dev_->SetDepthStencilSurface(depth);
+    dev_->SetRenderState(D3DRS_ZENABLE, depth != nullptr);
+    dev_->SetRenderState(D3DRS_ZWRITEENABLE, depth != nullptr);
+}
+
+void Ours::from(DWORD stage, IDirect3DBaseTexture9* t, bool smooth) {
+    const DWORD filter = smooth ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+    const struct { D3DSAMPLERSTATETYPE s; DWORD v; } ss[] = {
+        {D3DSAMP_MINFILTER, filter}, {D3DSAMP_MAGFILTER, filter}, {D3DSAMP_MIPFILTER, D3DTEXF_NONE},
+        {D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP}, {D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP}, {D3DSAMP_ADDRESSW, D3DTADDRESS_CLAMP}, {D3DSAMP_SRGBTEXTURE, 0}};
+    raw.SetTexture(dev_, stage, t);
+    for (auto& s : ss) raw.SetSamplerState(dev_, stage, s.s, s.v);
+}
+
+void Ours::draw(const RECT& r, UINT w, UINT h) {
+    const float x0 = r.left - .5f, y0 = r.top - .5f, x1 = r.right - .5f, y1 = r.bottom - .5f, u0 = float(r.left) / w, v0 = float(r.top) / h, u1 = float(r.right) / w, v1 = float(r.bottom) / h;
+    const struct V { float x, y, z, rhw, u, v; } q[4] = {{x0, y0, 0, 1, u0, v0}, {x1, y0, 0, 1, u1, v0}, {x0, y1, 0, 1, u0, v1}, {x1, y1, 0, 1, u1, v1}};
+    dev_->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
+    raw.DrawUP(dev_, D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
+}
+
 void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* shader, std::initializer_list<IDirect3DBaseTexture9*> from,
           const float (&c)[16], bool inScene, const RECT* part, DWORD smooth, const float (*more)[16], UINT blocks, IDirect3DSurface9* depth, DWORD channels) {
     if (!g_saved) return;
-    motion::putAway(dev); // or it would be put back as if it were the game's
-    IDirect3DSurface9 *rt[4] = {}, *ds = nullptr;
-    for (int i = 0; i < 4; i++) dev->GetRenderTarget(i, &rt[i]);
-    dev->GetDepthStencilSurface(&ds);
-    g_saved->Capture();
+    Ours ours(dev);
     D3DSURFACE_DESC d;
     to->GetDesc(&d);
 
     if (!inScene) dev->BeginScene();
-    dev->SetRenderTarget(0, to);
-    for (int i = 1; i < 4; i++) dev->SetRenderTarget(i, nullptr);
-    dev->SetDepthStencilSurface(depth);
-    const struct { D3DRENDERSTATETYPE s; DWORD v; } rs[] = {
-        {D3DRS_ZENABLE, depth != nullptr}, {D3DRS_ZWRITEENABLE, depth != nullptr}, {D3DRS_ZFUNC, D3DCMP_ALWAYS}, {D3DRS_ALPHABLENDENABLE, 0}, {D3DRS_ALPHATESTENABLE, 0}, {D3DRS_STENCILENABLE, 0},
-        {D3DRS_SCISSORTESTENABLE, 0}, {D3DRS_CULLMODE, D3DCULL_NONE}, {D3DRS_COLORWRITEENABLE, depth ? 0u : channels},
-        {D3DRS_SRGBWRITEENABLE, 0}, {D3DRS_FILLMODE, D3DFILL_SOLID}, {D3DRS_CLIPPLANEENABLE, 0}};
-    for (auto& r : rs) dev->SetRenderState(r.s, r.v);
-    const struct { D3DSAMPLERSTATETYPE s; DWORD v; } ss[] = {
-        {D3DSAMP_MINFILTER, D3DTEXF_POINT}, {D3DSAMP_MAGFILTER, D3DTEXF_POINT}, {D3DSAMP_MIPFILTER, D3DTEXF_NONE},
-        {D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP}, {D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP}, {D3DSAMP_ADDRESSW, D3DTADDRESS_CLAMP}, {D3DSAMP_SRGBTEXTURE, 0}};
+    ours.to(to, depth);
+    dev->SetRenderState(D3DRS_COLORWRITEENABLE, depth ? 0 : channels);
     DWORD n = 0;
     for (IDirect3DBaseTexture9* t : from) {
-        raw.SetTexture(dev, n, t);
-        for (auto& s : ss) raw.SetSamplerState(dev, n, s.s, s.v);
-        if (smooth >> n & 1)
-            for (auto s : {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER}) raw.SetSamplerState(dev, n, s, D3DTEXF_LINEAR);
+        ours.from(n, t, smooth >> n & 1);
         n++;
     }
-    raw.SetVertexShader(dev, nullptr);
     raw.SetPixelShader(dev, shader);
     dev->SetPixelShaderConstantF(0, c, 4);
     if (more) dev->SetPixelShaderConstantF(4, *more, 4 * blocks);
@@ -249,14 +283,6 @@ void pass(IDirect3DDevice9* dev, IDirect3DSurface9* to, IDirect3DPixelShader9* s
     dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
     raw.DrawUP(dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof(V));
     if (!inScene) dev->EndScene();
-
-    for (int i = 0; i < 4; i++) {
-        if (i || rt[0]) dev->SetRenderTarget(i, rt[i]);
-        drop(rt[i]);
-    }
-    dev->SetDepthStencilSurface(ds);
-    drop(ds);
-    g_saved->Apply();
 }
 
 namespace {
@@ -441,6 +467,7 @@ void release() {
     drop(g_exposureShader);
     drop(g_motionView);
     drop(g_saved);
+    drop(g_savedForOurs);
     g_curve = g_beforeUsed = g_smooth = g_noFxaa = false;
     g_before.free();
     g_plain.free();
@@ -612,6 +639,7 @@ void attach(IDirect3DDevice9* dev, void (*patch)(void** at, void* to), Log log) 
     own(raw.CreateTexture, 23);
     own(raw.SetTexture, 65);
     own(raw.SetSamplerState, 69);
+    own(raw.DrawIndexed, 82);
     own(raw.DrawUP, 83);
     own(raw.DrawIndexedUP, 84);
     own(raw.CreateVertexShader, 91);

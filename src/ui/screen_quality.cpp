@@ -70,6 +70,9 @@ void drawQuality(Ctx& c) {
                   p.hdr ? "Off with HDR" : p.upscaler == 1 ? "Off with FSR" : p.upscaler == 2 ? "Off with DLSS" : "Off");
     y += 70;
     s.screenSplash = switchRow(c, makeId("Screen splash"), {x, y, colL, 60}, "Screen splash", s.screenSplash);
+    y += 70;
+    // The patch's own, and nothing to do with the game's motion blur: it stays with HDR, FSR and DLSS.
+    p.wheelBlur = switchRow(c, makeId("Wheel blur"), {x, y, colL, 60}, "Wheel blur", p.wheelBlur);
 
     x = v.left + colL + 40;
     y = top;

@@ -262,6 +262,7 @@ PatchSettings readPatchSettings(std::string_view text) {
     s.detailDistance = std::max(0.0f, number(text, "Graphics", "DetailDistance").value_or(s.detailDistance));
     flag("Graphics", "SmoothShadows", s.smoothShadows);
     flag("Graphics", "SmoothOcclusion", s.smoothOcclusion);
+    flag("Graphics", "WheelBlur", s.wheelBlur);
     flag("Graphics", "SplitScreenHighDetail", s.splitScreenDetail);
     whole("Graphics", "SplitScreenLayout", s.splitScreenLayout, 0, 1);
     flag("Graphics", "FixTrackDecals", s.fixTrackDecals);
@@ -300,6 +301,7 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     put("Graphics", "DetailDistance", was.detailDistance, now.detailDistance);
     put("Graphics", "SmoothShadows", n(was.smoothShadows), n(now.smoothShadows));
     put("Graphics", "SmoothOcclusion", n(was.smoothOcclusion), n(now.smoothOcclusion));
+    put("Graphics", "WheelBlur", n(was.wheelBlur), n(now.wheelBlur));
     put("Graphics", "SplitScreenHighDetail", n(was.splitScreenDetail), n(now.splitScreenDetail));
     put("Graphics", "SplitScreenLayout", n(was.splitScreenLayout), n(now.splitScreenLayout));
     put("Graphics", "FixTrackDecals", n(was.fixTrackDecals), n(now.fixTrackDecals));

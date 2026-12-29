@@ -19,6 +19,7 @@ struct PatchSettings {
     float detailDistance = 0;  // 0: always the most detailed models; 1: the game's own distances
     bool smoothShadows = true;
     bool smoothOcclusion = true;
+    bool wheelBlur = true;  // spinning wheels and treads; the game's motion blur is GameSettings::motionBlur
     bool splitScreenDetail = true;
     int splitScreenLayout = 0;  // two players; 0: one above the other, 1: side by side
     bool fixTrackDecals = true;  // marks on the track wait for their lap

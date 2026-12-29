@@ -31,6 +31,7 @@
 #include "scaled.h"
 #include "shaders.h"
 #include "upscale.h"
+#include "wheels.h"
 
 namespace {
 
@@ -38,7 +39,8 @@ namespace {
 
 struct Config {
     bool sideBySide;
-    int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo, ownContact, ownParticles, trackDecals, padIcons;
+    int fps, aniso, shadowSize, shadowFar, dpi, highDetail, smoothShadows, smoothAo, ownContact, ownParticles, trackDecals, padIcons, wheelsInTurn;
+    bool wheelBlur;
     float scale, detail;
     int trace, shotEvery, view, ownFrame;
     bool temporal;
@@ -149,6 +151,8 @@ void loadConfig() {
     cfg.smoothShadows = iniInt(L"Graphics", L"SmoothShadows", 1);
     cfg.smoothAo = iniInt(L"Graphics", L"SmoothOcclusion", 1);
     cfg.trackDecals = iniInt(L"Graphics", L"FixTrackDecals", 1);
+    cfg.wheelBlur = iniInt(L"Graphics", L"WheelBlur", 1) != 0;
+    cfg.wheelsInTurn = iniInt(L"Debug", L"WheelsInTurn", 0); // frames with the blur and frames without, for comparing
     cfg.skipIntro = skipIntro();
     cfg.online = iniInt(L"Online", L"Enabled", 0) == 1;
     cfg.rateTest = iniInt(L"Debug", L"OnlineRateTest", 0);
@@ -1156,7 +1160,8 @@ void domeDrawn(IDirect3DDevice9* dev) {
 
 HRESULT STDMETHODCALLTYPE DrawIndexed(IDirect3DDevice9* dev, D3DPRIMITIVETYPE t, INT base, UINT lo, UINT n, UINT start, UINT prims) {
     HRESULT hr;
-    motion::Draw vectors(dev);
+    const wheels::Points points = {t, base, lo, n, start, prims};
+    motion::Draw vectors(dev, &points);
     if (frame::vertexKind() == frame::Kind::Interface && (g_fitX * g_fitY != 1 || cfg.sideBySide) && t == D3DPT_TRIANGLELIST && drawInterface(dev, base, lo, n, start, prims, hr)) return hr;
     if (!frame::swaps()) {
         const auto kind = frame::pixelKind();
@@ -1594,6 +1599,8 @@ HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RE
         motion::want(*reinterpret_cast<const DWORD*>(0xbc0d54) / 64 % 2);
         if (cfg.temporal) temporal::want(motion::on());
     }
+    wheels::nextFrame();
+    if (cfg.wheelsInTurn) wheels::want(*reinterpret_cast<const DWORD*>(0xbc0d54) / cfg.wheelsInTurn % 2);
     if (upscale::active()) {
         upscale::update(dev, scaled::of(g_drawW), scaled::of(g_drawH), g_drawW, g_drawH, {g_realW, g_realH, g_hdr, cfg.levels.peak});
         if (upscale::gaveUp())
@@ -1656,7 +1663,7 @@ HRESULT STDMETHODCALLTYPE CreateDevice(IDirect3D9* d3d, UINT ad, D3DDEVTYPE t, H
     startHdr(dev, &mine);
     auto set = [&](auto& orig, int i, auto fn) { if (auto was = hookVtable(dev, i, fn)) orig = was; };
     frame::attach(dev, [](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); }, logf);
-    if (cfg.motion) motion::attach(dev, [](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); });
+    if (cfg.motion || cfg.wheelBlur) motion::attach(dev, [](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); });
     const bool smaller = scaled::share() != 1;
     if (smaller) scaled::attach(dev, {[](void** at, void* to) { poke(reinterpret_cast<DWORD>(at), &to, nullptr, 4, "vtable"); }}, logf);
     hookDraws(dev);
@@ -1747,6 +1754,7 @@ void debugFrame(IDirect3DDevice9* dev, IDirect3DSurface9* back) {
             const particles::Counts p = particles::counts();
             if (p.sets) logf("particles, per frame: %.1f sets, %.0f of them, %.1f not born yet; %lu sets not as expected", p.sets / n, p.drawn / n, p.unborn / n, p.differs);
         }
+        if (const wheels::Counts c = wheels::counts(); c.seen) logf("wheels, per frame: %.1f seen, %.1f blurred; %lu not measured", double(c.seen) / frames, double(c.blurred) / frames, c.unmeasured);
         g_raised = g_picks = g_sunAsked = g_sunLate = 0;
         frames = 0;
         start = now;
@@ -1976,8 +1984,11 @@ void patchCode() {
     }
     if (!iniInt(L"Debug", L"OwnMenus", 0)) logf("display options: %s", display_page::install({hdrOffered, displayNow, displayApply, displayKeep}, poke) ? "ok" : "unexpected code, left out");
     if (!iniInt(L"Debug", L"OwnBrightness", 0)) patchBrightness();
-    if (cfg.motion) motion::want(motion::install({poke, hookCall}, logf));
-    if ((cfg.temporal || cfg.upscaler || cfg.between) && motion::on() && temporal::install({poke, hookCall}, logf)) {
+    const bool smooths = cfg.temporal || cfg.upscaler || cfg.between;
+    const bool follows = (cfg.motion || cfg.wheelBlur) && motion::install({poke, hookCall}, logf), camera = follows && (smooths || cfg.wheelBlur) && temporal::install({poke, hookCall}, logf);
+    motion::want(cfg.motion && follows);
+    if (cfg.wheelBlur) logf("wheel blur: %s", camera && wheels::install({poke, hookCall}, logf) ? "ok" : "INCOMPLETE");
+    if (smooths && camera) {
         temporal::want(cfg.temporal && !cfg.upscaler && !cfg.between);
         upscale::install((std::wstring(g_dir) + L"upscalers").c_str(), logf);
         upscale::preset(dlssPreset());

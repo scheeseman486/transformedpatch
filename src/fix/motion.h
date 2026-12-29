@@ -7,6 +7,7 @@
 #include <d3d9.h>
 #include "contact.h"
 #include "frame.h"
+#include "wheels.h"
 
 namespace motion {
 
@@ -14,7 +15,7 @@ struct Patch { // the fix's own, see fix.cpp
     bool (*poke)(DWORD at, const void* now, const void* expect, size_t n, const char* what);
     bool (*call)(DWORD at, DWORD from, const void* to, const char* what);
 };
-// Hooks the game's model drawing. Does nothing to the picture until want(true).
+// Hooks the game's model drawing. Does nothing to the picture until want(true): until then it only looks for wheels (wheels.h).
 bool install(const Patch& patch, frame::Log log);
 void attach(IDirect3DDevice9* dev, void (*patch)(void** at, void* to));
 // The game begins the last stage of a view: water, sky, see-through models, then particles. What is solid is drawn and lit.
@@ -36,7 +37,7 @@ void created(IDirect3DPixelShader9* s, DWORD hash);
 
 struct Draw { // around every draw of the game
     IDirect3DDevice9* dev;
-    explicit Draw(IDirect3DDevice9* d);
+    explicit Draw(IDirect3DDevice9* d, const wheels::Points* points = nullptr); // for wheels.h, where the game draws models
     ~Draw();
     // After the draw: whether to repeat it just as it was. That one goes to contact.h's layer.
     bool again();

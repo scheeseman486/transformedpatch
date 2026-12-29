@@ -91,6 +91,7 @@ void restoreQuality(GameSettings& s, PatchSettings& p) {
     p.shadowMapSize = d.shadowMapSize;
     p.shadowDistance = d.shadowDistance;
     p.detailDistance = d.detailDistance;
+    p.wheelBlur = d.wheelBlur;
 }
 
 } // namespace tl
