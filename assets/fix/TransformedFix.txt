@@ -23,6 +23,8 @@ Frame rate
   Physics and car handling keep their normal speed above 60.
 
 Controllers
+  This part is new and experimental. There are two ways to choose from: the game's own controller code, repaired,
+  or native Steam Input. If one gives you trouble, try the other.
   Native Steam Input is off by default. It is on Transformed Launcher's Fixes page. With it the game has its own
   controls in Steam, and shows your controller's buttons. Change them from the Controls page or on the game's page
   in Steam. If you chose another layout for the game in Steam, that one stays: pick Transformed Patch's there to
@@ -49,3 +51,5 @@ Online
 If something goes wrong
   See TransformedFix.log beside the game and launcher.log in Documents\SART, and add both to a bug report.
   Start the game from the launcher. If the patch isn't there, open the launcher with Configure in Steam.
+  On Windows, don't set ASN_App_PcDx9_Final.exe or Launcher.exe to a compatibility mode, Windows XP above all: the
+  launcher then can't start the game without administrator rights.
