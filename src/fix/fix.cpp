@@ -2028,6 +2028,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(0x400000 + reinterpret_cast<IMAGE_DOS_HEADER*>(0x400000)->e_lfanew);
     if (nt->FileHeader.TimeDateStamp != 0x52d66954) return TRUE;
     g_log = _wfopen(lp, L"w");
+    logf("Transformed Fix %s", TL_VERSION);
     if (!iniInt(L"Patch", L"Enabled", 1)) {
         logf("switched off in TransformedFix.ini");
         return TRUE;
