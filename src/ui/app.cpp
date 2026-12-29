@@ -1427,6 +1427,7 @@ void App::launch(bool unpatched) {
     req.unpatched = unpatched;
     st_.error.clear();
     req.controllersXml = controllersXmlFor(st_.pads, prof_);
+    req.pads = plannedPadsFor(st_.pads, scan_, prof_);
     const auto players = static_cast<unsigned>(
         std::count_if(st_.pads.begin(), st_.pads.end(), [](const PadView& p) { return p.device >= 0; }));
     if (players == 0 && prof_.prefs.keyboardFallback)

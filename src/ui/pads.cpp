@@ -1,5 +1,6 @@
 #include "ui/pads.h"
 
+#include "core/pad_slots.h"
 #include "core/players.h"
 
 #include <cstdio>
@@ -92,6 +93,18 @@ std::string playerText(const PadView& v, const ControllerScan& scan) {
             t += ", the game starts with slot " + std::to_string(d.number);
     }
     return t + (v.limited ? ", limited" : "") + (v.bind.layoutKnown ? "" : ", unknown layout");
+}
+
+std::string plannedPadsFor(const std::vector<PadView>& views, const ControllerScan& scan, const Profile& profile) {
+    std::vector<PlannedPad> players;
+    for (const PadView& v : views)
+        if (v.device >= 0 && v.device < static_cast<int>(scan.pads.size())) {
+            const PadDevice& d = scan.pads[static_cast<std::size_t>(v.device)];
+            players.push_back({d.instance, d.vid, d.pid, d.xinputPath});
+        }
+    if (players.empty() && profile.prefs.keyboardFallback)
+        players.push_back({kSysKeyboard, 0, 0, false, true});
+    return plannedText(players);
 }
 
 std::string controllersXmlFor(const std::vector<PadView>& views, const Profile& profile) {

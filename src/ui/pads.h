@@ -27,7 +27,8 @@ std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector
 // For the log: "DualSense (Steam Input), 045e:028e {instance}, XInput slot 0".
 std::string playerText(const PadView& v, const ControllerScan& scan);
 
-// controllers.xml for these players.
+// Whom controllersXmlFor gives which pad, or the keyboard, for the patch (core/pad_slots.h).
+std::string plannedPadsFor(const std::vector<PadView>& views, const ControllerScan& scan, const Profile& profile);
 // controllers.xml for these pads; with none, the keyboard player if Keyboard fallback is on.
 std::string controllersXmlFor(const std::vector<PadView>& views, const Profile& profile);
 

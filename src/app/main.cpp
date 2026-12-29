@@ -38,13 +38,15 @@ void openLog(const tl::Paths& paths) {
     tl::logSystem(paths);
 }
 
-// controllers.xml for the pads connected now, in the default player order.
-std::string controllersNow(const tl::Profile& profile) {
+// controllers.xml for the pads connected now, in the default player order. `planned`: the same for the patch.
+std::string controllersNow(const tl::Profile& profile, std::string* planned = nullptr) {
     const tl::ControllerScan scan = tl::scanControllers();
     const auto views =
         tl::ui::buildPadViews(&scan, {}, 0, profile.ini, tl::controllerDatabase(profile.paths.exeDir));
     for (std::size_t i = 0; i < views.size(); ++i)
         tl::log::write("player %u: %s", static_cast<unsigned>(i + 1), tl::ui::playerText(views[i], scan).c_str());
+    if (planned)
+        *planned = tl::ui::plannedPadsFor(views, scan, profile);
     return tl::ui::controllersXmlFor(views, profile);
 }
 
@@ -115,7 +117,7 @@ int runLaunch(const tl::Options& opts) {
     tl::LaunchRequest req;
     req.gameArgs = opts.gameArgs;
     req.unpatched = opts.unpatched;
-    req.controllersXml = controllersNow(profile);
+    req.controllersXml = controllersNow(profile, &req.pads);
     std::string error;
     if (!tl::launchGame(profile, req, error)) {
         tl::log::write("--launch failed: %s", error.c_str());

@@ -1964,6 +1964,7 @@ void patchCode() {
         const BYTE now[] = {0xba, 0x3f, 0, 0, 0x40, 0x39, 0x50, 0x08, 0xeb, 0x03};
         if (poke(0x53bc3c, now, was, 10, "track decals")) logf("track decals: ok");
     }
+    logf("players' controllers: %s", pads::install(hookCall, logf) ? "ok" : "INCOMPLETE");
     logf("skipping the intro: %s, %s", std::string(tl::skipIntroName(cfg.skipIntro)).c_str(),
          intro::install(intro::Skip(cfg.skipIntro), {poke, hookCall, redirect}, logf, cfg.trace) ? "ok" : "INCOMPLETE");
     if (!iniInt(L"Debug", L"OwnMenus", 0)) logf("display options: %s", display_page::install({hdrOffered, displayNow, displayApply, displayKeep}, poke) ? "ok" : "unexpected code, left out");

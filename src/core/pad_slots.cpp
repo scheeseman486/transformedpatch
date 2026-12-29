@@ -3,6 +3,7 @@
 #include "core/binder.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <optional>
 
@@ -14,6 +15,7 @@ constexpr int kSlots = 4;
 
 template <class A, class B> bool sameModel(const A& a, const B& b) { return a.vid == b.vid && a.pid == b.pid; }
 bool hasModel(const XInputSlot& s) { return s.vid || s.pid; }
+template <class A> bool steamsOwn(const A& a) { return a.vid == 0x28de && a.pid == 0x11ff; }
 
 } // namespace
 
@@ -50,7 +52,7 @@ void assignSlots(std::vector<PadDevice>& pads, const XInputSlots& slots) {
     for (PadDevice& p : pads) {
         p.number = p.xinputPath ? next++ : -1;
         p.slot = -1;
-        p.asleep = p.duplicate = false;
+        p.asleep = p.duplicate = p.behindSteam = false;
     }
     if (!slots.known)
         return;
@@ -84,6 +86,12 @@ void assignSlots(std::vector<PadDevice>& pads, const XInputSlots& slots) {
             if (hasModel(x))
                 give(s, exact, [&](const PadDevice& p) { return sameModel(p, x); });
         });
+    // Steam only makes a virtual pad that is connected, so it comes first for a slot with no model.
+    for (const bool exact : {true, false})
+        eachFree([&](int s, const XInputSlot& x) {
+            if (!hasModel(x))
+                give(s, exact, [](const PadDevice& p) { return steamsOwn(p); });
+        });
     // Slots with no model, or one that DirectInput has another name for (Windows gives all Xbox One pads the same), go to
     // the models that have none yet.
     auto served = [&](const PadDevice& p) {
@@ -97,6 +105,7 @@ void assignSlots(std::vector<PadDevice>& pads, const XInputSlots& slots) {
 
     // What's left of a model that has a slot is the same controller again. A model without one is asleep: its entries that
     // XInput knows stay, or else the first.
+    const bool steam = std::any_of(pads.begin(), pads.end(), [](const PadDevice& p) { return p.xinputPath && steamsOwn(p); });
     for (PadDevice& p : pads) {
         if (!p.xinputPath || p.slot >= 0)
             continue;
@@ -110,7 +119,13 @@ void assignSlots(std::vector<PadDevice>& pads, const XInputSlots& slots) {
         }
         p.duplicate = connected || (ig ? !p.igPath : !first);
         p.asleep = !p.duplicate;
+        p.behindSteam = p.asleep && steam && !steamsOwn(p);
     }
+}
+
+int playerRank(const PadDevice& p) {
+    // Slot unknown: as listed, which is how the game numbers them.
+    return p.behindSteam ? kSlots + 3 : p.asleep ? kSlots + 2 : !p.xinputPath ? kSlots + 1 : p.slot >= 0 ? p.slot : kSlots;
 }
 
 std::vector<int> slotsToRead(const std::vector<SlotPad>& players, const std::vector<SlotPad>& listed, const XInputSlots& slots) {
@@ -140,14 +155,98 @@ std::vector<int> slotsToRead(const std::vector<SlotPad>& players, const std::vec
     auto unclaimed = [&](const SlotPad&, const XInputSlot& x) {
         return x.connected && (!hasModel(x) || std::none_of(listed.begin(), listed.end(), [&](const SlotPad& l) { return sameModel(l, x); }));
     };
+    auto steams = [](const SlotPad& p, const XInputSlot& x) { return x.connected && !hasModel(x) && steamsOwn(p); };  // as in assignSlots
     auto empty = [](const SlotPad&, const XInputSlot& x) { return !x.connected; };
     pass(true, model);
     pass(false, model);
+    pass(true, steams);
+    pass(false, steams);
     pass(true, unclaimed);
     pass(false, unclaimed);
     pass(true, empty);
     pass(false, empty);
     return out;
+}
+
+std::string plannedText(const std::vector<PlannedPad>& players) {
+    std::string t;
+    for (const PlannedPad& p : players) {
+        char buf[16];
+        std::snprintf(buf, sizeof buf, "%c %04x:%04x ", p.keyboard ? 'k' : p.xinput ? 'x' : 'd', p.vid, p.pid);
+        t += (t.empty() ? "" : ";") + std::string(buf) + p.id.toString();
+    }
+    return t;
+}
+
+std::vector<PlannedPad> parsePlanned(std::string_view text) {
+    constexpr std::size_t kHead = 12, kEntry = kHead + 36;  // "x 1532:0a5f " and the id
+    std::vector<PlannedPad> out;
+    while (!text.empty()) {
+        const std::string_view e = text.substr(0, kEntry);
+        PlannedPad p;
+        const char* s = e.data();
+        const auto number = [&](std::size_t at, std::uint16_t& v) {
+            const auto r = std::from_chars(s + at, s + at + 4, v, 16);
+            return r.ec == std::errc{} && r.ptr == s + at + 4;
+        };
+        if (e.size() != kEntry || (e[0] != 'x' && e[0] != 'd' && e[0] != 'k') || e[1] != ' ' || e[6] != ':' || e[11] != ' ' || !number(2, p.vid) || !number(7, p.pid))
+            return {};
+        const std::optional<Guid> id = Guid::parse(e.substr(kHead));
+        if (!id || (text.size() > kEntry && text[kEntry] != ';'))
+            return {};
+        p.id = *id;
+        p.xinput = e[0] == 'x';
+        p.keyboard = e[0] == 'k';
+        out.push_back(p);
+        text.remove_prefix(std::min(text.size(), kEntry + 1));
+    }
+    return out;
+}
+
+namespace {
+
+// The pads that can have a player, in order.
+std::vector<int> playable(const std::vector<PadDevice>& game) {
+    std::vector<int> order;
+    for (int i = 0; i < static_cast<int>(game.size()); ++i)
+        if (!game[static_cast<std::size_t>(i)].duplicate)
+            order.push_back(i);
+    const auto rank = [&](int i) { return playerRank(game[static_cast<std::size_t>(i)]); };
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return rank(a) < rank(b); });
+    return order;
+}
+
+} // namespace
+
+std::vector<PadChoice> choosePads(const std::vector<PlannedPad>& players, const std::vector<PadDevice>& game) {
+    std::vector<PadChoice> out(players.size());
+    std::vector<bool> taken(game.size(), false);
+    const std::vector<int> order = playable(game);
+    // First with the pads that are awake, then with those asleep, then with those behind Steam's.
+    const auto level = [](const PadDevice& g) { return g.behindSteam ? 2 : g.asleep ? 1 : 0; };
+    const auto pass = [&](int at, auto&& fits) {
+        for (std::size_t i = 0; i < players.size(); ++i)
+            for (const int d : order) {
+                const PadDevice& g = game[static_cast<std::size_t>(d)];
+                if (out[i].pad >= 0 || taken[static_cast<std::size_t>(d)] || level(g) != at || !fits(players[i], g))
+                    continue;
+                out[i] = {d, !players[i].keyboard && players[i].xinput == g.xinputPath && (g.xinputPath || sameModel(players[i], g))};
+                taken[static_cast<std::size_t>(d)] = true;
+            }
+    };
+    for (const int at : {0, 1, 2}) {
+        pass(at, [](const PlannedPad& p, const PadDevice& g) { return p.id == g.instance; });
+        pass(at, [](const PlannedPad& p, const PadDevice& g) { return p.xinput == g.xinputPath && sameModel(p, g); });
+        pass(at, [](const PlannedPad& p, const PadDevice& g) { return p.xinput && g.xinputPath; });
+        pass(at, [&](const PlannedPad& p, const PadDevice&) { return !p.keyboard || at == 0; });
+    }
+    return out;
+}
+
+std::vector<int> padsLeft(const std::vector<PadChoice>& chosen, const std::vector<PadDevice>& game) {
+    std::vector<int> left = playable(game);
+    std::erase_if(left, [&](int d) { return std::any_of(chosen.begin(), chosen.end(), [&](const PadChoice& c) { return c.pad == d; }); });
+    return left;
 }
 
 std::string pathModel(std::string_view path) {

@@ -1,5 +1,7 @@
 #include "core/players.h"
 
+#include "core/pad_slots.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
@@ -49,11 +51,7 @@ std::vector<int> playerOrder(const std::vector<PadDevice>& pads, int launching) 
         if (!pads[static_cast<std::size_t>(i)].duplicate)
             order.push_back(i);
     auto rank = [&](int i) {
-        const PadDevice& p = pads[static_cast<std::size_t>(i)];
-        if (i == launching)
-            return -1;
-        // Slot unknown: as listed, which is how the game numbers them.
-        return p.asleep ? 6 : !p.xinputPath ? 5 : p.slot >= 0 ? p.slot : 4;
+        return i == launching ? -1 : playerRank(pads[static_cast<std::size_t>(i)]);
     };
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return rank(a) < rank(b); });
     if (order.size() > 4)

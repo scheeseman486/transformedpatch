@@ -35,6 +35,7 @@ struct PadDevice {
     int number = -1;         // the slot the game reads for it, by its place in the list
     int slot = -1;           // the slot it's really in; -1: not connected, or unknown
     bool asleep = false;     // XInput has no controller for it now
+    bool behindSteam = false;  // asleep, or the real pad behind one of Steam's virtual ones
     bool duplicate = false;  // another entry of a controller that is in the list already
 };
 
