@@ -8,6 +8,10 @@
 #include <string>
 #include <vector>
 
+namespace tl {
+struct LaunchRequest;
+}
+
 namespace tl::ui {
 
 struct SdlPad {
@@ -26,11 +30,8 @@ std::vector<PadView> buildPadViews(const ControllerScan* scan, const std::vector
                                    const Ini& ini, const std::string& db, unsigned actions = 0);
 bool hasCustomBindings(const std::vector<PadView>& views, const Ini& ini);  // on a pad that comes through Steam Input
 
-// For the log: "DualSense (Steam Input), 045e:028e {instance}, XInput slot 0".
-std::string playerText(const PadView& v, const ControllerScan& scan);
-
-// Whom controllersXmlFor gives which pad, or the keyboard, for the patch (core/pad_slots.h).
-std::string plannedPadsFor(const std::vector<PadView>& views, const ControllerScan& scan, const Profile& profile);
+// Makes these pads the players of a launch: controllers.xml, and the same for the patch (core/pad_slots.h). Logs who is who.
+void setPlayers(LaunchRequest& req, const std::vector<PadView>& views, const ControllerScan& scan, const Profile& profile);
 // controllers.xml for these pads; Player 1 also gets the keyboard, unless that is switched off.
 std::string controllersXmlFor(const std::vector<PadView>& views, const Profile& profile);
 

@@ -27,11 +27,13 @@ struct PatchSettings {
     int hdrOutput = 0;  // see HdrOutput
     bool buttonIcons = true;  // the game's prompts follow Player 1's pad; off: always Xbox
     int skipIntro = 1;  // logos, licence screen and opening movie: 0 as the game has it, 1 a button skips them, 2 none of it
-    bool steamInput = true;     // controllers through Steam Input's actions, where they're on a layout of ours
+    bool steamInput = false;    // controllers through Steam Input's actions, where they're on a layout of ours
     int gyro = 0;               // the motion sensors, through steamInput: 0 unused, 1 a flick is a stunt, 2 tilting steers too
     int upscaler = 0;    // anti-aliasing in place of the game's FXAA: 0 none, 1 FSR, 2 DLSS (3: a copy, for tests)
     int dlssPreset = 11;  // DLSS's model, as its library counts them: see dlssPresetFromName. 11 is K
     int upscaling = 0;    // how much smaller than the screen FSR and DLSS get the scene: see upscalingFromName
+
+    bool nativeSteamInput() const { return enabled && steamInput; }
 
     friend bool operator==(const PatchSettings&, const PatchSettings&) = default;
 };

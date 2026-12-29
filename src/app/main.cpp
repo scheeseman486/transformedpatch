@@ -39,28 +39,20 @@ void openLog(const tl::Paths& paths) {
     tl::logSystem(paths);
 }
 
-// controllers.xml for the pads connected now, in the default player order. `patched`: for the game with the patch, which
-// also gets `planned`.
-std::string controllersNow(const tl::Profile& profile, bool patched, std::string* planned = nullptr) {
+// Makes the pads connected now the players of a launch, in the default order.
+void findPlayers(tl::LaunchRequest& req, const tl::Profile& profile) {
     const tl::ControllerScan scan = tl::scanControllers();
     const std::string db = tl::controllerDatabase(profile.paths.exeDir);
     auto views = tl::ui::buildPadViews(&scan, {}, 0, profile.ini, db);
     // Bindings made in the launcher don't apply on top of the game's own controls in Steam. Which it is takes Steam a moment.
-    if (patched && profile.patch.enabled && profile.patch.steamInput && tl::ui::hasCustomBindings(views, profile.ini)) {
+    if (!req.unpatched && profile.patch.nativeSteamInput() && tl::ui::hasCustomBindings(views, profile.ini)) {
         tl::SteamControls steam;
         steam.start(profile.paths);
         for (steam.update(); !steam.settled(); steam.update())
             Sleep(50);
-        unsigned actions = 0;
-        for (int slot = 0; slot < 4; ++slot)
-            actions |= static_cast<unsigned>(steam.ours(slot)) << slot;
-        views = tl::ui::buildPadViews(&scan, {}, 0, profile.ini, db, actions);
+        views = tl::ui::buildPadViews(&scan, {}, 0, profile.ini, db, steam.actions());
     }
-    for (std::size_t i = 0; i < views.size(); ++i)
-        tl::log::write("player %u: %s", static_cast<unsigned>(i + 1), tl::ui::playerText(views[i], scan).c_str());
-    if (planned)
-        *planned = tl::ui::plannedPadsFor(views, scan, profile);
-    return tl::ui::controllersXmlFor(views, profile);
+    tl::ui::setPlayers(req, views, scan, profile);
 }
 
 // Steam's install script runs `Launcher.exe Default` once. It writes the recommended
@@ -76,9 +68,13 @@ int runDefault(const tl::Options& opts) {
     tl::applyFirstRun(profile, tl::desktopMode(), tl::enumerateAdapters());
     if (!tl::saveProfile(profile))
         tl::log::write("Default: couldn't save the profile");
-    if (!tl::win::fileExists(paths.controllersXml()) &&
-        !tl::win::writeFileAtomic(paths.controllersXml(), controllersNow(profile, false)))
-        tl::log::write("Default: couldn't write controllers.xml");
+    if (!tl::win::fileExists(paths.controllersXml())) {
+        tl::LaunchRequest req;
+        req.unpatched = true;
+        findPlayers(req, profile);
+        if (!tl::win::writeFileAtomic(paths.controllersXml(), req.controllersXml))
+            tl::log::write("Default: couldn't write controllers.xml");
+    }
     return 0;
 }
 
@@ -130,7 +126,7 @@ int runLaunch(const tl::Options& opts) {
     tl::LaunchRequest req;
     req.gameArgs = opts.gameArgs;
     req.unpatched = opts.unpatched;
-    req.controllersXml = controllersNow(profile, !opts.unpatched, &req.pads);
+    findPlayers(req, profile);
     std::string error;
     if (!tl::launchGame(profile, req, error)) {
         tl::log::write("--launch failed: %s", error.c_str());

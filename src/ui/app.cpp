@@ -987,17 +987,14 @@ void App::finishListen(std::optional<Source> src) {
 
 // The slots whose pads are on the game's own controls in Steam, or 0 if the game is to start without those.
 unsigned App::steamActions() const {
-    if (!prof_.patch.enabled || !prof_.patch.steamInput || launchUnpatched_ || steamState_ == SteamState::Off)
+    if (!prof_.patch.nativeSteamInput() || launchUnpatched_ || steamState_ == SteamState::Off)
         return 0;
-    unsigned out = 0;
-    for (int slot = 0; slot < 4; ++slot)
-        out |= static_cast<unsigned>(steamState_ == SteamState::Starting || steam_.ours(slot)) << slot;
-    return out;
+    return steamState_ == SteamState::Starting ? 0xf : steam_.actions();
 }
 
 void App::updateSteam() {
     const Uint64 now = SDL_GetTicks();
-    if (steamState_ == SteamState::Off && prof_.patch.enabled && prof_.patch.steamInput && !launched_) {
+    if (steamState_ == SteamState::Off && prof_.patch.nativeSteamInput() && !launched_) {
         steamState_ = SteamState::Starting;
         worker_.post([this] {
             steam_.start(prof_.paths);
@@ -1533,7 +1530,7 @@ void App::launch(bool unpatched) {
     }
     rebuildPads();
     // Steam has to say which pads are on the game's own controls: bindings made here don't apply to those.
-    if (!unpatched && (steamState_ == SteamState::Starting ||
+    if (!unpatched && prof_.patch.nativeSteamInput() && (steamState_ == SteamState::Starting ||
                        (steamState_ == SteamState::Ready && !steam_.settled() && hasCustomBindings(st_.pads, prof_.ini)))) {
         const Uint64 now = SDL_GetTicks();
         if (!launchForSteam_)
@@ -1547,16 +1544,7 @@ void App::launch(bool unpatched) {
     req.gameArgs = opts_.gameArgs;
     req.unpatched = unpatched;
     st_.error.clear();
-    req.controllersXml = controllersXmlFor(st_.pads, prof_);
-    req.pads = plannedPadsFor(st_.pads, scan_, prof_);
-    const auto players = static_cast<unsigned>(
-        std::count_if(st_.pads.begin(), st_.pads.end(), [](const PadView& p) { return p.device >= 0; }));
-    if (players == 0 && prof_.prefs.keyboardFallback)
-        log::write("launch: keyboard as Player 1");
-    else
-        log::write("launch: %u player(s)", players);
-    for (std::size_t i = 0; i < st_.pads.size(); ++i)
-        log::write("player %u: %s", static_cast<unsigned>(i + 1), playerText(st_.pads[i], scan_).c_str());
+    setPlayers(req, st_.pads, scan_, prof_);
     // The game gets the screen to itself: no window, no GPU context left behind.
     SDL_HideWindow(window_);
     std::string error;

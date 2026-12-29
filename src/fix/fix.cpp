@@ -1969,7 +1969,7 @@ void patchCode() {
     logf("players' controllers: %s", pads::install(hookCall, logf) ? "ok" : "INCOMPLETE");
     logf("skipping the intro: %s, %s", std::string(tl::skipIntroName(cfg.skipIntro)).c_str(),
          intro::install(intro::Skip(cfg.skipIntro), {poke, hookCall, redirect}, logf, cfg.trace) ? "ok" : "INCOMPLETE");
-    if (iniInt(L"Input", L"SteamInput", 1)) {
+    if (iniInt(L"Input", L"SteamInput", 0)) {
         const int gyro = std::max(tl::gyroFromName(iniWord(L"Input", L"Gyro")), 0);
         const bool ok = controls::install({poke, hookCall}, controls::Gyro(gyro), (std::wstring(g_dir) + L"TransformedPatch\\SteamInput").c_str(), logf, cfg.trace);
         logf("controls: gyro %s, %s", std::string(tl::gyroName(gyro)).c_str(), ok ? "ok" : "INCOMPLETE");

@@ -2,7 +2,10 @@
 
 #include "core/pad_slots.h"
 #include "core/players.h"
+#include "launch/game_launcher.h"
+#include "platform/log.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace tl::ui {
@@ -29,6 +32,33 @@ std::vector<PadView> sdlOnly(const std::vector<SdlPad>& sdl, unsigned launching)
             out.push_back(std::move(pv));
         }
     return out;
+}
+
+// "DualSense (Steam Input), 045e:028e {instance}, XInput slot 0"
+std::string playerText(const PadView& v, const ControllerScan& scan) {
+    std::string t = v.name + (v.sub.empty() ? "" : " (" + v.sub + ")");
+    if (v.device >= 0 && v.device < static_cast<int>(scan.pads.size())) {
+        const PadDevice& d = scan.pads[static_cast<std::size_t>(v.device)];
+        t += ", " + hexModel(d.vid, d.pid) + " " + d.instance.toString();
+        if (d.xinputPath)
+            t += d.slot < 0 ? std::string(d.asleep ? ", not connected" : ", XInput slot unknown") : ", XInput slot " + std::to_string(d.slot);
+        if (d.xinputPath && d.slot != d.number)
+            t += ", the game starts with slot " + std::to_string(d.number);
+    }
+    return t + (v.limited ? ", limited" : "") + (v.bind.layoutKnown ? "" : ", unknown layout");
+}
+
+// Whom controllersXmlFor gives which pad, or the keyboard.
+std::string plannedPadsFor(const std::vector<PadView>& views, const ControllerScan& scan, const Profile& profile) {
+    std::vector<PlannedPad> players;
+    for (const PadView& v : views)
+        if (v.device >= 0 && v.device < static_cast<int>(scan.pads.size())) {
+            const PadDevice& d = scan.pads[static_cast<std::size_t>(v.device)];
+            players.push_back({d.instance, d.vid, d.pid, d.xinputPath});
+        }
+    if (players.empty() && profile.prefs.keyboardFallback)
+        players.push_back({kSysKeyboard, 0, 0, false, true});
+    return plannedText(players);
 }
 
 } // namespace
@@ -91,31 +121,6 @@ bool hasCustomBindings(const std::vector<PadView>& views, const Ini& ini) {
     return false;
 }
 
-std::string playerText(const PadView& v, const ControllerScan& scan) {
-    std::string t = v.name + (v.sub.empty() ? "" : " (" + v.sub + ")");
-    if (v.device >= 0 && v.device < static_cast<int>(scan.pads.size())) {
-        const PadDevice& d = scan.pads[static_cast<std::size_t>(v.device)];
-        t += ", " + hexModel(d.vid, d.pid) + " " + d.instance.toString();
-        if (d.xinputPath)
-            t += d.slot < 0 ? std::string(d.asleep ? ", not connected" : ", XInput slot unknown") : ", XInput slot " + std::to_string(d.slot);
-        if (d.xinputPath && d.slot != d.number)
-            t += ", the game starts with slot " + std::to_string(d.number);
-    }
-    return t + (v.limited ? ", limited" : "") + (v.bind.layoutKnown ? "" : ", unknown layout");
-}
-
-std::string plannedPadsFor(const std::vector<PadView>& views, const ControllerScan& scan, const Profile& profile) {
-    std::vector<PlannedPad> players;
-    for (const PadView& v : views)
-        if (v.device >= 0 && v.device < static_cast<int>(scan.pads.size())) {
-            const PadDevice& d = scan.pads[static_cast<std::size_t>(v.device)];
-            players.push_back({d.instance, d.vid, d.pid, d.xinputPath});
-        }
-    if (players.empty() && profile.prefs.keyboardFallback)
-        players.push_back({kSysKeyboard, 0, 0, false, true});
-    return plannedText(players);
-}
-
 std::string controllersXmlFor(const std::vector<PadView>& views, const Profile& profile) {
     std::vector<PlayerBinding> players;
     for (const PadView& pv : views)
@@ -125,6 +130,15 @@ std::string controllersXmlFor(const std::vector<PadView>& views, const Profile& 
     if (profile.prefs.keyboardFallback)
         keyboard = keyboardPad(readCustomKeys(profile.ini));
     return controllersText(makeControllerConfig(players, keyboard));
+}
+
+void setPlayers(LaunchRequest& req, const std::vector<PadView>& views, const ControllerScan& scan, const Profile& profile) {
+    req.controllersXml = controllersXmlFor(views, profile);
+    req.pads = plannedPadsFor(views, scan, profile);
+    if (std::none_of(views.begin(), views.end(), [](const PadView& v) { return v.device >= 0; }))
+        log::write("players: %s", profile.prefs.keyboardFallback ? "the keyboard only" : "none");
+    for (std::size_t i = 0; i < views.size(); ++i)
+        log::write("player %u: %s", static_cast<unsigned>(i + 1), playerText(views[i], scan).c_str());
 }
 
 } // namespace tl::ui
