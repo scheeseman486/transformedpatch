@@ -55,7 +55,8 @@ add_library(tl_core STATIC
   src/core/gamepad_db.cpp
   src/core/binder.cpp
   src/core/pad_identity.cpp
-  src/core/players.cpp)
+  src/core/players.cpp
+  src/core/launch_check.cpp)
 target_include_directories(tl_core PUBLIC src)
 target_link_libraries(tl_core PRIVATE tinyxml2)
 target_compile_options(tl_core PRIVATE -Wall -Wextra -Wshadow -Wconversion)
@@ -146,6 +147,8 @@ if(PROJECT_VERSION_PATCH GREATER 0)
   string(APPEND TL_VERSION ".${PROJECT_VERSION_PATCH}")
 endif()
 
+target_compile_definitions(fix PRIVATE TL_VERSION="${TL_VERSION}")
+
 # Win32 layer and the launcher's own logic (profile, launch).
 add_library(tl_win STATIC
   src/platform/win.cpp
@@ -154,6 +157,7 @@ add_library(tl_win STATIC
   src/platform/language.cpp
   src/platform/log.cpp
   src/platform/process.cpp
+  src/platform/system_info.cpp
   src/platform/controllers.cpp
   src/platform/steam_pads.cpp
   src/app/profile.cpp
@@ -308,6 +312,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
     tests/test_fix_install.cpp
     tests/test_quality.cpp
     tests/test_content_id.cpp
+    tests/test_launch_check.cpp
     src/ui/icons.cpp
     src/ui/nav.cpp
     src/ui/viewport.cpp)
