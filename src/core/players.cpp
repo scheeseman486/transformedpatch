@@ -190,7 +190,7 @@ std::vector<int> matchSdlPads(const std::vector<SdlPadId>& sdl, const std::vecto
         if (out[s] < 0)
             take(s, [&](const PadDevice& d) { return d.vid == sdl[s].vid && d.pid == sdl[s].pid; });
     for (std::size_t s = 0; s < sdl.size(); ++s)
-        if (out[s] < 0 && sdl[s].vid == 0x28de && sdl[s].pid == 0x11ff)
+        if (out[s] < 0 && isSteamPad(sdl[s].vid, sdl[s].pid))
             take(s, [&](const PadDevice& d) { return steamPadFor(d, slots) != nullptr; });
     return out;
 }

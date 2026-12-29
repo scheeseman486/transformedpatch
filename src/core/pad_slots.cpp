@@ -1,6 +1,7 @@
 #include "core/pad_slots.h"
 
 #include "core/binder.h"
+#include "core/pad_identity.h"
 
 #include <algorithm>
 #include <charconv>
@@ -15,7 +16,6 @@ constexpr int kSlots = 4;
 
 template <class A, class B> bool sameModel(const A& a, const B& b) { return a.vid == b.vid && a.pid == b.pid; }
 bool hasModel(const XInputSlot& s) { return s.vid || s.pid; }
-template <class A> bool steamsOwn(const A& a) { return a.vid == 0x28de && a.pid == 0x11ff; }
 
 } // namespace
 
@@ -47,65 +47,64 @@ int slotFromSdlPath(std::string_view path) {
     return n >= 0 && n < kSlots ? n : -1;
 }
 
-void assignSlots(std::vector<PadDevice>& pads, const XInputSlots& slots) {
+void numberPads(std::vector<PadDevice>& pads) {
     int next = 0;
-    for (PadDevice& p : pads) {
+    for (PadDevice& p : pads)
         p.number = p.xinputPath ? next++ : -1;
+}
+
+void assignSlots(std::vector<PadDevice>& pads, const XInputSlots& slots) {
+    std::array<bool, kSlots> taken{};
+    for (PadDevice& p : pads) {
+        const int was = p.slot;
         p.slot = -1;
         p.asleep = p.duplicate = p.behindSteam = false;
+        // Without models nothing else says whose a slot is.
+        if (const auto s = static_cast<std::size_t>(was); slots.known && was >= 0 && was < kSlots && !taken[s]) {
+            const XInputSlot& x = slots.slot[s];
+            if (x.connected && (!hasModel(x) || sameModel(p, x))) {
+                p.slot = was;
+                taken[s] = true;
+            }
+        }
     }
     if (!slots.known)
         return;
 
-    std::array<bool, kSlots> taken{};
-    // Gives slot `s` to the pad that already has its number, if it fits, else to the first that does.
-    auto give = [&](int s, bool exact, auto&& fits) {
-        PadDevice* best = nullptr;
-        for (PadDevice& p : pads) {
-            if (!p.xinputPath || p.slot >= 0 || !fits(p))
-                continue;
-            if (p.number == s) {
-                best = &p;
-                break;
-            }
-            if (!exact && (!best || (p.igPath && !best->igPath)))
-                best = &p;
-        }
-        if (best) {
-            best->slot = s;
-            taken[static_cast<std::size_t>(s)] = true;
-        }
+    // Gives the free slots that `which` takes to the pads that fit: the players' first, and first those with that number.
+    const auto give = [&](auto&& which, auto&& fits) {
+        for (const bool held : {true, false})
+            for (const bool exact : {true, false})
+                for (int s = 0; s < kSlots; ++s) {
+                    const XInputSlot& x = slots.slot[static_cast<std::size_t>(s)];
+                    if (!x.connected || taken[static_cast<std::size_t>(s)] || !which(x))
+                        continue;
+                    PadDevice* best = nullptr;
+                    for (PadDevice& p : pads)
+                        if (p.xinputPath && p.slot < 0 && p.held == held && (!exact || p.number == s) && fits(p, x) &&
+                            (!best || (p.igPath && !best->igPath)))
+                            best = &p;
+                    if (best) {
+                        best->slot = s;
+                        taken[static_cast<std::size_t>(s)] = true;
+                    }
+                }
     };
-    auto eachFree = [&](auto&& f) {
-        for (int s = 0; s < kSlots; ++s)
-            if (const XInputSlot& x = slots.slot[static_cast<std::size_t>(s)]; x.connected && !taken[static_cast<std::size_t>(s)])
-                f(s, x);
-    };
-    for (const bool exact : {true, false})
-        eachFree([&](int s, const XInputSlot& x) {
-            if (hasModel(x))
-                give(s, exact, [&](const PadDevice& p) { return sameModel(p, x); });
-        });
+    const auto any = [](const XInputSlot&) { return true; };
+    give(hasModel, [](const PadDevice& p, const XInputSlot& x) { return sameModel(p, x); });
     // Steam only makes a virtual pad that is connected, so it comes first for a slot with no model.
-    for (const bool exact : {true, false})
-        eachFree([&](int s, const XInputSlot& x) {
-            if (!hasModel(x))
-                give(s, exact, [](const PadDevice& p) { return steamsOwn(p); });
-        });
+    give([](const XInputSlot& x) { return !hasModel(x); }, [](const PadDevice& p, const XInputSlot&) { return isSteamPad(p.vid, p.pid); });
     // Slots with no model, or one that DirectInput has another name for (Windows gives all Xbox One pads the same), go to
-    // the models that have none yet.
-    auto served = [&](const PadDevice& p) {
-        return std::any_of(pads.begin(), pads.end(), [&](const PadDevice& q) { return q.slot >= 0 && sameModel(p, q); });
-    };
-    for (const bool exact : {true, false})
-        eachFree([&](int s, const XInputSlot&) { give(s, exact, [&](const PadDevice& p) { return !served(p); }); });
+    // the models that have none yet. A player's pad has shown that it is one of its own.
+    give(any, [&](const PadDevice& p, const XInputSlot&) {
+        return p.held || std::none_of(pads.begin(), pads.end(), [&](const PadDevice& q) { return q.slot >= 0 && sameModel(p, q); });
+    });
     // Still a controller that no entry was found for: another entry stands in, or it would have no player.
-    for (const bool exact : {true, false})
-        eachFree([&](int s, const XInputSlot&) { give(s, exact, [](const PadDevice&) { return true; }); });
+    give(any, [](const PadDevice&, const XInputSlot&) { return true; });
 
     // What's left of a model that has a slot is the same controller again. A model without one is asleep: its entries that
     // XInput knows stay, or else the first.
-    const bool steam = std::any_of(pads.begin(), pads.end(), [](const PadDevice& p) { return p.xinputPath && steamsOwn(p); });
+    const bool steam = std::any_of(pads.begin(), pads.end(), [](const PadDevice& p) { return p.xinputPath && isSteamPad(p.vid, p.pid); });
     for (PadDevice& p : pads) {
         if (!p.xinputPath || p.slot >= 0)
             continue;
@@ -119,7 +118,7 @@ void assignSlots(std::vector<PadDevice>& pads, const XInputSlots& slots) {
         }
         p.duplicate = connected || (ig ? !p.igPath : !first);
         p.asleep = !p.duplicate;
-        p.behindSteam = p.asleep && steam && !steamsOwn(p);
+        p.behindSteam = p.asleep && steam && !isSteamPad(p.vid, p.pid);
     }
 }
 
@@ -128,43 +127,24 @@ int playerRank(const PadDevice& p) {
     return p.behindSteam ? kSlots + 3 : p.asleep ? kSlots + 2 : !p.xinputPath ? kSlots + 1 : p.slot >= 0 ? p.slot : kSlots;
 }
 
-std::vector<int> slotsToRead(const std::vector<SlotPad>& players, const std::vector<SlotPad>& listed, const XInputSlots& slots) {
+std::vector<int> slotsToRead(const std::vector<PadDevice>& pads, const XInputSlots& slots) {
     std::vector<int> out;
-    for (const SlotPad& p : players)
-        out.push_back(p.number);
+    std::array<bool, kSlots> taken{};
+    for (const PadDevice& p : pads) {
+        out.push_back(p.slot >= 0 ? p.slot : p.number);
+        if (p.slot >= 0)
+            taken[static_cast<std::size_t>(p.slot)] = true;
+    }
     if (!slots.known)
         return out;
-
-    std::vector<bool> done(players.size(), false);
-    std::array<bool, kSlots> taken{};
-    auto set = [&](std::size_t i, int s) {
-        out[i] = s;
-        done[i] = true;
-        taken[static_cast<std::size_t>(s)] = true;
-    };
-    // Each pass gives the players still without a slot the first one that fits: their own number, or any.
-    auto pass = [&](bool own, auto&& fits) {
-        for (std::size_t i = 0; i < players.size(); ++i)
-            for (int s = 0; s < kSlots && !done[i]; ++s)
-                if (!taken[static_cast<std::size_t>(s)] && (!own || players[i].number == s) &&
-                    fits(players[i], slots.slot[static_cast<std::size_t>(s)]))
-                    set(i, s);
-    };
-    auto model = [](const SlotPad& p, const XInputSlot& x) { return x.connected && hasModel(x) && sameModel(p, x); };
-    // No model, or one that none of the game's pads has.
-    auto unclaimed = [&](const SlotPad&, const XInputSlot& x) {
-        return x.connected && (!hasModel(x) || std::none_of(listed.begin(), listed.end(), [&](const SlotPad& l) { return sameModel(l, x); }));
-    };
-    auto steams = [](const SlotPad& p, const XInputSlot& x) { return x.connected && !hasModel(x) && steamsOwn(p); };  // as in assignSlots
-    auto empty = [](const SlotPad&, const XInputSlot& x) { return !x.connected; };
-    pass(true, model);
-    pass(false, model);
-    pass(true, steams);
-    pass(false, steams);
-    pass(true, unclaimed);
-    pass(false, unclaimed);
-    pass(true, empty);
-    pass(false, empty);
+    std::vector<bool> done(pads.size(), false);
+    for (const bool own : {true, false})
+        for (std::size_t i = 0; i < pads.size(); ++i)
+            for (int s = 0; s < kSlots && pads[i].xinputPath && pads[i].held && pads[i].slot < 0 && !done[i]; ++s)
+                if (const auto at = static_cast<std::size_t>(s); !taken[at] && !slots.slot[at].connected && (!own || pads[i].number == s)) {
+                    out[i] = s;
+                    done[i] = taken[at] = true;
+                }
     return out;
 }
 

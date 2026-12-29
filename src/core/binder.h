@@ -31,8 +31,10 @@ struct PadDevice {
     int buttons = 0;           // DirectInput buttons it has
     std::vector<DiAxis> axes;  // the axes it has, in DIJOYSTATE2 order: SDL's a0, a1, ...
     std::string pathModel;     // its device path in short, for the log (core/pad_slots.h)
-    // XInput path only, by assignSlots (core/pad_slots.h).
-    int number = -1;         // the slot the game reads for it, by its place in the list
+    // XInput path only (core/pad_slots.h).
+    int number = -1;         // the slot the game reads for it
+    bool held = false;       // a player has it: only in the game
+    // By assignSlots.
     int slot = -1;           // the slot it's really in; -1: not connected, or unknown
     bool asleep = false;     // XInput has no controller for it now
     bool behindSteam = false;  // asleep, or the real pad behind one of Steam's virtual ones

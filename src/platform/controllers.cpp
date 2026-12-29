@@ -13,6 +13,8 @@
 #include <oleauto.h>
 #include <wbemidl.h>
 
+#include "platform/pad_reader.h"
+
 #include <algorithm>
 #include <cwchar>
 #include <set>
@@ -49,24 +51,7 @@ BOOL CALLBACK onAxis(LPCDIDEVICEOBJECTINSTANCEW obj, LPVOID ref) {
 }
 
 void readDevice(IDirectInputDevice8W* dev, PadDevice& p) {
-    DIPROPDWORD vp{};
-    vp.diph.dwSize = sizeof vp;
-    vp.diph.dwHeaderSize = sizeof(DIPROPHEADER);
-    vp.diph.dwHow = DIPH_DEVICE;
-    if (SUCCEEDED(dev->GetProperty(DIPROP_VIDPID, &vp.diph))) {
-        p.vid = LOWORD(vp.dwData);
-        p.pid = HIWORD(vp.dwData);
-    }
-    DIPROPGUIDANDPATH gp{};
-    gp.diph.dwSize = sizeof gp;
-    gp.diph.dwHeaderSize = sizeof(DIPROPHEADER);
-    gp.diph.dwHow = DIPH_DEVICE;
-    if (SUCCEEDED(dev->GetProperty(DIPROP_GUIDANDPATH, &gp.diph))) {
-        const std::string path = win::u8(gp.wszPath);
-        p.igSlot = igSlotFromPath(path);
-        p.igPath = p.igSlot >= 0;
-        p.pathModel = pathModel(path);
-    }
+    readIdentity(dev, p);
     DIDEVCAPS caps{};
     caps.dwSize = sizeof caps;
     if (SUCCEEDED(dev->GetCapabilities(&caps)))
@@ -195,6 +180,7 @@ ControllerScan scanControllers() {
     scan.steamSlots = readSteamPads();
     std::string note;
     scan.slots = readXInputSlots(nullptr, &note);
+    numberPads(scan.pads);
     assignSlots(scan.pads, scan.slots);
 
     if (SUCCEEDED(com))
