@@ -4,6 +4,7 @@
 #include "fix/content_id.h"
 #include "platform/controllers.h"
 #include "platform/display.h"
+#include "platform/system_info.h"
 #include "platform/win.h"
 #include "racers/install.h"
 #include "ui/pads.h"
@@ -35,26 +36,6 @@ private:
     std::string out_;
 };
 
-std::string osVersion() {
-    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
-    HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    std::string v = "Windows";
-    if (const auto get = reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion")))) {
-        OSVERSIONINFOW info{};
-        info.dwOSVersionInfoSize = sizeof info;
-        if (get(&info) == 0) {
-            char buf[64];
-            std::snprintf(buf, sizeof buf, "Windows %lu.%lu build %lu", info.dwMajorVersion, info.dwMinorVersion,
-                          info.dwBuildNumber);
-            v = buf;
-        }
-    }
-    using WineVersionFn = const char*(CDECL*)();
-    if (const auto wine = reinterpret_cast<WineVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "wine_get_version"))))
-        v += std::string(", Wine ") + wine();
-    return v;
-}
-
 const char* presetName(Preset p) {
     switch (p) {
     case Preset::Low: return "Low";
@@ -85,6 +66,9 @@ std::string diagnosticsReport(const Profile& profile) {
     t.line("Launcher: %s", win::u8(paths.exeDir).c_str());
     t.line("Game:     %s (%s)", win::u8(paths.gameExe()).c_str(), win::fileExists(paths.gameExe()) ? "found" : "missing");
     t.line("Configs:  %s", win::u8(paths.sartDir).c_str());
+    t.line("Steam:    %s", steamText().c_str());
+    if (const std::string c = compatibilityOf(paths.gameExe()); !c.empty())
+        t.line("Compatibility settings for the game: %s", c.c_str());
 
     int hz = 0;
     const DisplayMode desktop = desktopMode(&hz);

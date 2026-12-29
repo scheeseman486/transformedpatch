@@ -11,6 +11,7 @@
 #include "platform/log.h"
 #include "platform/paths.h"
 #include "platform/process.h"
+#include "platform/system_info.h"
 #include "platform/win.h"
 #include "ui/app.h"
 #include "ui/pads.h"
@@ -34,6 +35,7 @@ void openLog(const tl::Paths& paths) {
     tl::logCrashes();
     tl::win::ensureDir(paths.sartDir);
     tl::log::open(paths.logFile());
+    tl::logSystem(paths);
 }
 
 // controllers.xml for the pads connected now, in the default player order.
@@ -85,13 +87,19 @@ int runReport(const tl::Options& opts) {
 // the game either way.
 constexpr unsigned kWatchGameMs = 10000;
 
+void watchGame(const tl::Paths& paths) {
+    if (tl::watchGame(paths, kWatchGameMs))
+        MessageBoxW(nullptr, L"Steam started the game again, without the patch.\n\nQuit the game, then choose Configure in Steam and launch it from there.",
+                    L"Transformed Launcher", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+}
+
 // No command: the launcher window.
 int runUiCommand(const tl::Options& opts) {
     const tl::Paths paths = tl::findPaths(opts.gameDir);
     openLog(paths);
     tl::Profile profile = tl::loadProfile(paths);
     const int rc = tl::ui::runUi(profile, opts);
-    tl::watchGame(kWatchGameMs);
+    watchGame(paths);
     return rc;
 }
 
@@ -114,7 +122,7 @@ int runLaunch(const tl::Options& opts) {
         MessageBoxW(nullptr, tl::win::wide(error).c_str(), L"Transformed Launcher", MB_OK | MB_ICONERROR);
         return 1;
     }
-    tl::watchGame(kWatchGameMs);
+    watchGame(paths);
     return 0;
 }
 

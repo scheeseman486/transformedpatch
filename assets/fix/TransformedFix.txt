@@ -38,4 +38,5 @@ Online
   To play everyone else, choose Launch unpatched.
 
 If something goes wrong
-  See TransformedFix.log beside the game.
+  See TransformedFix.log beside the game and launcher.log in Documents\SART, and add both to a bug report.
+  Start the game from the launcher. If the patch isn't there, open the launcher with Configure in Steam.

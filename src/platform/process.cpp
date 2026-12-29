@@ -1,10 +1,13 @@
 #include "platform/process.h"
 
 #include "core/cmdline.h"
+#include "core/launch_check.h"
 #include "platform/log.h"
+#include "platform/system_info.h"
 #include "platform/win.h"
 
 #include <shellapi.h>
+#include <tlhelp32.h>
 #include <winternl.h>
 
 #include <algorithm>
@@ -15,7 +18,12 @@ namespace tl {
 
 namespace {
 HANDLE g_game = nullptr;
+DWORD g_gameId = 0;
+bool g_patched = false;
 ULONGLONG g_gameStart = 0;
+
+// Steam takes a while to start the game again, and may first ask which way.
+constexpr ULONGLONG kSteamRestartMs = 30000;
 
 const char* exitCodeName(DWORD code) {
     switch (code) {
@@ -123,6 +131,65 @@ std::string addImport(HANDLE process, const char* dll, const char* function) {
     return ok ? std::string() : "couldn't write the header";
 }
 
+// How far the patch got in the game, by its own log. That one says whose it is, as an older one may still be there.
+void logPatch(const Paths& paths) {
+    std::string text;
+    if (!win::readFile(paths.patchLog(), text) || !logIsFrom(text, g_gameId))
+        text.clear();
+    const std::string last = lastLogLine(text);
+    log::write("patch: %s%s%s", patchReachText(patchReach(text)), last.empty() ? "" : "; its log ends with: ", last.c_str());
+}
+
+// What is loaded in the game besides Windows' own: the patch, and overlays and such that may get in its way. Names only.
+void logModules() {
+    HANDLE snap = INVALID_HANDLE_VALUE;
+    for (int i = 0; i < 5 && snap == INVALID_HANDLE_VALUE; ++i) {  // it fails while the game is loading something
+        snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, g_gameId);
+        if (snap == INVALID_HANDLE_VALUE && GetLastError() != ERROR_BAD_LENGTH)
+            break;
+    }
+    if (snap == INVALID_HANDLE_VALUE) {
+        log::write("loaded in the game: can't tell (%lu)", static_cast<unsigned long>(GetLastError()));
+        return;
+    }
+    wchar_t windows[MAX_PATH] = {};
+    const UINT n = GetSystemWindowsDirectoryW(windows, MAX_PATH);
+    std::string names;
+    MODULEENTRY32W m{};
+    m.dwSize = sizeof m;
+    for (BOOL more = Module32FirstW(snap, &m); more; more = Module32NextW(snap, &m))
+        if (_wcsnicmp(m.szExePath, windows, n) != 0 && _wcsicmp(m.szModule, kGameExeName) != 0)
+            names += (names.empty() ? "" : ", ") + win::u8(m.szModule);
+    CloseHandle(snap);
+    log::write("loaded in the game: %s", names.empty() ? "nothing but Windows' own" : names.c_str());
+}
+
+// Another copy of the game, started after ours, and not by a launcher: that's the player trying again. Logs who started it.
+bool startedAgain(const FILETIME& ours) {
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return false;
+    bool found = false;
+    PROCESSENTRY32W e{};
+    e.dwSize = sizeof e;
+    for (BOOL more = Process32FirstW(snap, &e); more && !found; more = Process32NextW(snap, &e)) {
+        if (e.th32ProcessID == g_gameId || _wcsicmp(e.szExeFile, kGameExeName) != 0)
+            continue;
+        const HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, e.th32ProcessID);
+        if (!p)
+            continue;
+        FILETIME theirs{}, x{};
+        const std::string by = parentOf(p);
+        found = GetProcessTimes(p, &theirs, &x, &x, &x) && CompareFileTime(&theirs, &ours) > 0 && _stricmp(by.c_str(), "Launcher.exe") != 0;
+        if (found)
+            log::write("the game was started again without the patch, pid %lu, by %s", static_cast<unsigned long>(e.th32ProcessID),
+                       by.empty() ? "a program that's gone" : by.c_str());
+        CloseHandle(p);
+    }
+    CloseHandle(snap);
+    return found;
+}
+
 } // namespace
 
 bool startGame(const Paths& paths, const std::vector<std::wstring>& args,
@@ -133,8 +200,13 @@ bool startGame(const Paths& paths, const std::vector<std::wstring>& args,
         error = "Game not found: " + win::u8(exe);
         return false;
     }
-    for (const auto& [name, value] : env)
+    // For the game only: a launch that fails leaves the launcher as it was.
+    std::vector<std::pair<std::wstring, std::wstring>> was;
+    for (const auto& [name, value] : env) {
+        log::write("launch: %s=%s for the game", win::u8(name).c_str(), win::u8(value).c_str());
+        was.emplace_back(name, win::envVar(name.c_str()));
         SetEnvironmentVariableW(name.c_str(), value.c_str());
+    }
 
     std::wstring cmd = buildCommandLine(exe, args);
     STARTUPINFOW si{};
@@ -142,8 +214,13 @@ bool startGame(const Paths& paths, const std::vector<std::wstring>& args,
     PROCESS_INFORMATION pi{};
     const ULONGLONG t0 = GetTickCount64();
     const DWORD flags = listedDll.empty() ? 0 : CREATE_SUSPENDED;
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, flags, nullptr, paths.gameDir.c_str(), &si, &pi)) {
-        error = "Couldn't start the game (error " + std::to_string(GetLastError()) + ")";
+    const BOOL started = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, flags, nullptr, paths.gameDir.c_str(), &si, &pi);
+    const DWORD code = started ? ERROR_SUCCESS : GetLastError();
+    for (const auto& [name, value] : was)
+        SetEnvironmentVariableW(name.c_str(), value.empty() ? nullptr : value.c_str());
+    if (!started) {
+        error = code == ERROR_ELEVATION_REQUIRED ? "Windows is set to run the game as administrator"
+                                                : "Couldn't start the game (error " + std::to_string(code) + ")";
         return false;
     }
     const ULONGLONG t1 = GetTickCount64();
@@ -166,24 +243,41 @@ bool startGame(const Paths& paths, const std::vector<std::wstring>& args,
                win::u8(cmd).c_str());
     CloseHandle(pi.hThread);
     g_game = pi.hProcess;
+    g_gameId = pi.dwProcessId;
+    g_patched = !listedDll.empty();
     g_gameStart = GetTickCount64();
     return true;
 }
 
-void watchGame(unsigned ms) {
+bool watchGame(const Paths& paths, unsigned ms) {
     if (!g_game)
-        return;
+        return false;
+    bool again = false;
     const ULONGLONG waited = GetTickCount64() - g_gameStart;
     if (waited < ms && WaitForSingleObject(g_game, static_cast<DWORD>(ms - waited)) == WAIT_OBJECT_0) {
         DWORD code = 0;
         GetExitCodeProcess(g_game, &code);
         log::write("game quit after %.1f s: exit code 0x%08lx, %s", static_cast<double>(GetTickCount64() - g_gameStart) / 1000.0,
                    static_cast<unsigned long>(code), exitCodeName(code));
+        if (g_patched) {
+            logPatch(paths);
+            FILETIME ours{}, x{};
+            GetProcessTimes(g_game, &ours, &x, &x, &x);
+            // Only a game that Steam didn't start is worth waiting for. Under Wine it has no way back.
+            const ULONGLONG until = GetTickCount64() + (steamState().started || win::isWine() ? 0 : kSteamRestartMs);
+            while (!(again = startedAgain(ours)) && GetTickCount64() < until)
+                Sleep(500);
+        }
     } else {
         log::write("game still running after %u s", ms / 1000);
+        if (g_patched) {
+            logPatch(paths);
+            logModules();
+        }
     }
     CloseHandle(g_game);
     g_game = nullptr;
+    return again;
 }
 
 namespace {

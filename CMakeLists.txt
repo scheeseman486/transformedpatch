@@ -56,7 +56,8 @@ add_library(tl_core STATIC
   src/core/pad_slots.cpp
   src/core/binder.cpp
   src/core/pad_identity.cpp
-  src/core/players.cpp)
+  src/core/players.cpp
+  src/core/launch_check.cpp)
 target_include_directories(tl_core PUBLIC src)
 target_link_libraries(tl_core PRIVATE tinyxml2)
 target_compile_options(tl_core PRIVATE -Wall -Wextra -Wshadow -Wconversion)
@@ -164,6 +165,7 @@ add_library(tl_win STATIC
   src/platform/language.cpp
   src/platform/log.cpp
   src/platform/process.cpp
+  src/platform/system_info.cpp
   src/platform/controllers.cpp
   src/platform/steam_pads.cpp
   src/platform/xinput_slots.cpp
@@ -321,6 +323,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
     tests/test_fix_install.cpp
     tests/test_quality.cpp
     tests/test_content_id.cpp
+    tests/test_launch_check.cpp
     src/ui/icons.cpp
     src/ui/nav.cpp
     src/ui/viewport.cpp)
