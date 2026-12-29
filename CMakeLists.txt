@@ -146,6 +146,13 @@ set(TL_VERSION "${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}")
 if(PROJECT_VERSION_PATCH GREATER 0)
   string(APPEND TL_VERSION ".${PROJECT_VERSION_PATCH}")
 endif()
+# A test build says so everywhere the version shows, the logs and the zip's name too: -DTL_LABEL="hook test". Updates go by
+# the number alone.
+set(TL_LABEL "" CACHE STRING "Added to the version shown, for a test build")
+if(TL_LABEL)
+  string(APPEND TL_VERSION " ${TL_LABEL}")
+endif()
+string(REPLACE " " "-" tl_zip_version "${TL_VERSION}")
 
 target_compile_definitions(fix PRIVATE TL_VERSION="${TL_VERSION}")
 
@@ -258,7 +265,7 @@ endif()
 if(tl_have_pak)
   add_custom_target(artpak ALL DEPENDS "${tl_pak}")
   set(tl_pkg "${CMAKE_BINARY_DIR}/package")
-  set(tl_zip "${CMAKE_BINARY_DIR}/TransformedPatch-${TL_VERSION}.zip")
+  set(tl_zip "${CMAKE_BINARY_DIR}/TransformedPatch-${tl_zip_version}.zip")
   set(tl_zip_files "$<TARGET_FILE_NAME:Launcher>" LauncherArt.pak dxvk/d3d9.dll dxvk/LICENSE.txt)
   set(tl_zip_from "${CMAKE_SOURCE_DIR}/licenses/DXVK.txt" "${TL_DXVK_D3D9}")
   set(tl_zip_copy
@@ -284,7 +291,7 @@ if(tl_have_pak)
     ${tl_zip_copy}
     COMMAND ${CMAKE_COMMAND} -E chdir "${tl_pkg}" ${CMAKE_COMMAND} -E tar cf "${tl_zip}" --format=zip -- ${tl_zip_files}
     DEPENDS Launcher "${tl_pak}" ${tl_zip_from}
-    COMMENT "Zipping TransformedPatch-${TL_VERSION}.zip"
+    COMMENT "Zipping TransformedPatch-${tl_zip_version}.zip"
     VERBATIM)
   if(CMAKE_BUILD_TYPE STREQUAL "MinSizeRel")
     add_custom_target(release_zip ALL DEPENDS "${tl_zip}")
