@@ -219,8 +219,13 @@ bool startGame(const Paths& paths, const std::vector<std::wstring>& args,
     for (const auto& [name, value] : was)
         SetEnvironmentVariableW(name.c_str(), value.empty() ? nullptr : value.c_str());
     if (!started) {
-        error = code == ERROR_ELEVATION_REQUIRED ? "Windows is set to run the game as administrator"
-                                                : "Couldn't start the game (error " + std::to_string(code) + ")";
+        // Windows XP mode asks for an administrator too, though its Properties page doesn't say so.
+        const std::string set = compatibilityOf(exe);
+        if (code == ERROR_ELEVATION_REQUIRED)
+            log::write("launch: the game needs an administrator; compatibility settings: %s", set.empty() ? "none" : set.c_str());
+        error = code != ERROR_ELEVATION_REQUIRED ? "Couldn't start the game (error " + std::to_string(code) + ")"
+                : set.empty()                    ? "Windows is set to run the game as administrator"
+                                                 : "Turn off compatibility mode in the game's Properties in Windows, then launch again.";
         return false;
     }
     const ULONGLONG t1 = GetTickCount64();
