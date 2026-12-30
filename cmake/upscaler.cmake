@@ -7,11 +7,11 @@ set(up_flags -O2 -std=c++20 -fno-exceptions -fno-threadsafe-statics -Wall -Wextr
   -isystem "${TL_UPSCALER_SDKS}/include" -isystem "${TL_UPSCALER_SDKS}/fsr" -isystem "${TL_UPSCALER_SDKS}/dlss/include")
 set(up_objects)
 file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/upscaler")
-foreach(f main device vk fsr dlss msvc)
+foreach(f main device vk trace fsr dlss msvc)
   set(o "${CMAKE_BINARY_DIR}/upscaler/${f}.o")
   add_custom_command(OUTPUT "${o}"
     COMMAND "${TL_CXX64}" ${up_flags} -c "${up}/${f}.cpp" -o "${o}"
-    DEPENDS "${up}/${f}.cpp" "${up}/vk.h" "${up}/link.h" "${up}/vendor.h" "${up}/device.h" "${CMAKE_SOURCE_DIR}/src/fix/user_folder.h"
+    DEPENDS "${up}/${f}.cpp" "${up}/vk.h" "${up}/link.h" "${up}/vendor.h" "${up}/device.h" "${up}/trace.h" "${CMAKE_SOURCE_DIR}/src/fix/user_folder.h"
     COMMENT "Compiling ${f}.cpp for 64-bit"
     VERBATIM)
   list(APPEND up_objects "${o}")

@@ -28,6 +28,8 @@ std::string compatibilityOf(const std::wstring& exe);
 
 // The first lines of the log: the system, how the launcher was started, and where it is.
 void logSystem(const Paths& paths);
+// Programs' files in this process that are neither Windows' nor in the game's folder, such as an overlay's. No folders.
+void logOthers(const Paths& paths);
 // Before a patched launch: the patch's files with their sizes, and DLLs beside the game that would load into it.
 void logGameFolder(const Paths& paths);
 

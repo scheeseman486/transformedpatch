@@ -28,5 +28,8 @@ const char* patchReachText(PatchReach r);
 bool logIsFrom(std::string_view fixLog, unsigned long pid);
 // The log's last line, without its time stamp.
 std::string lastLogLine(std::string_view fixLog);
+// How the player's DLSS or FSR did in that run: when it was, and the last line that says whether it was running, or why not.
+// "" if neither was chosen.
+std::string antialiasingLine(std::string_view fixLog);
 
 } // namespace tl

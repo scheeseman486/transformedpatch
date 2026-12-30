@@ -1,9 +1,11 @@
 #include "app/report.h"
 
+#include "core/launch_check.h"
 #include "core/players.h"
 #include "fix/content_id.h"
 #include "platform/controllers.h"
 #include "platform/display.h"
+#include "platform/event_log.h"
 #include "platform/system_info.h"
 #include "platform/win.h"
 #include "racers/install.h"
@@ -118,6 +120,9 @@ std::string diagnosticsReport(const Profile& profile) {
                pt.enabled ? pt.online ? "patched players only" : "off" : racersOn ? "off" : "on");
     else
         t.line("Runtime patch: not installed");
+    if (std::string text; win::readFile(paths.patchLog(), text))
+        if (const std::string line = antialiasingLine(text); !line.empty())
+            t.line("The last game: %s", line.c_str());
     if (racersOn)
         t.line("Added racers: %s%s%s", avatarMii ? "Avatar and Mii" : "", avatarMii && miku ? ", " : "", miku ? "Hatsune Miku" : "");
     if (profile.patchInstalled && pt.enabled && pt.online) {
@@ -161,6 +166,13 @@ std::string diagnosticsReport(const Profile& profile) {
         t.line(views.empty() ? "No controllers: the keyboard is Player 1." : "The keyboard is Player 1's too.");
     else if (views.empty())
         t.line("No controllers, and the keyboard is off: no players.");
+
+    if (const std::vector<std::string> notes = windowsNotes(paths.gameDir); !notes.empty()) {
+        t.blank();
+        t.line("Windows' own notes, last 14 days:");
+        for (const std::string& n : notes)
+            t.line("  %s", n.c_str());
+    }
 
     t.blank();
     t.line("controllers.xml for the next launch:");

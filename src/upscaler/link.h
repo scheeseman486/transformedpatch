@@ -11,7 +11,7 @@
 
 namespace helper {
 
-constexpr uint32_t kVersion = 8;
+constexpr uint32_t kVersion = 9;
 constexpr int kViews = 4, kJobs = 16; // jobs kept at a time; more than can be on their way
 
 constexpr uint64_t given(uint64_t job) { return job * 3 - 2; }
@@ -63,6 +63,7 @@ struct Shared {
     uint64_t failed; // the last job that didn't work. Its result is what was there before
     uint32_t generates, upscales; // what the helper can do, once it's ready
     float cost[2];       // of the last finished job of each kind on the graphics card, ms
+    uint32_t failing, worked; // antialiasing jobs that failed, one after another up to now, and all that didn't
     char name[64];       // of what does the work, with its version
     char message[256]; // why it failed
     wchar_t folder[260]; // where the vendor's files are

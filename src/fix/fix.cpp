@@ -57,6 +57,8 @@ struct Config {
     int rateTest; // seconds between switching the online frame rate on and off, for tests
 } cfg;
 constexpr upscale::Method kMethods[] = {upscale::Method::None, upscale::Method::Fsr, upscale::Method::Dlss, upscale::Method::Copy}; // by Upscaler
+constexpr const char* kMethodNames[] = {"none", "FSR", "DLSS", "the copying test"};
+// The launcher's log repeats the last line that starts with "anti-aliasing: " (src/core/launch_check.h).
 
 wchar_t g_ini[MAX_PATH * 2], g_dir[MAX_PATH];
 FILE* g_log;
@@ -67,13 +69,14 @@ enum class Reached { Start, Settings, Device } g_reached;
 
 void logf(const char* f, ...) {
     if (!g_log) return;
+    char line[2048]; // in one piece, as more than one thread writes
+    const int n = snprintf(line, sizeof line, "[%8lu] ", GetTickCount());
     va_list a;
     va_start(a, f);
-    fprintf(g_log, "[%8lu] ", GetTickCount());
-    vfprintf(g_log, f, a);
-    fputc('\n', g_log);
-    fflush(g_log);
+    vsnprintf(line + n, sizeof line - n, f, a);
     va_end(a);
+    fprintf(g_log, "%s\n", line);
+    fflush(g_log);
 }
 
 int iniInt(const wchar_t* s, const wchar_t* k, int d) { return GetPrivateProfileIntW(s, k, d, g_ini); }
@@ -165,7 +168,7 @@ void loadConfig() {
     // FSR and DLSS need their files. Without them nothing of theirs is set up: as with Upscaler=0.
     const std::wstring upscalers = std::wstring(g_dir) + L"upscalers";
     if (const char* why = upscale::missing(upscalers.c_str(), kMethods[cfg.upscaler], upscale::Method::None)) {
-        logf("anti-aliasing: the game's own, as %s", why);
+        logf("anti-aliasing: %s is NOT running: %s. The game's own is used", kMethodNames[cfg.upscaler], why);
         cfg.upscaler = 0;
     }
     if (const char* why = upscale::missing(upscalers.c_str(), upscale::Method::None, kMethods[cfg.between])) {
@@ -1568,6 +1571,8 @@ void toScreen(IDirect3DDevice9* dev, const frame::Picture& from) {
 // FSR or DLSS failed or ended (upscale.cpp logged why). From here on the patch is as with Upscaler=0: the helper is
 // gone, the game's FXAA and mip bias are back, and the motion vectors stop unless something else asked for them.
 void fallBack(IDirect3DDevice9* dev) {
+    if (cfg.upscaler) logf("anti-aliasing: %s is NOT running: %s. The game's own is used from now on", kMethodNames[cfg.upscaler], upscale::why());
+    if (cfg.between) logf("frame generation: %s is NOT running: %s", kMethodNames[cfg.between], upscale::why());
     upscale::want(upscale::Method::None, upscale::Method::None);
     cfg.upscaler = cfg.between = 0;
     if (cfg.motionForUpscaler) {
@@ -1578,7 +1583,6 @@ void fallBack(IDirect3DDevice9* dev) {
     temporal::want(cfg.temporal && motion::on());
     temporal::mipBias(dev, false);
     scaled::frame(false);
-    logf("anti-aliasing: the game's own from now on");
 }
 
 HRESULT STDMETHODCALLTYPE Present(IDirect3DDevice9* dev, const RECT* a, const RECT* b, HWND w, const RGNDATA* d) {

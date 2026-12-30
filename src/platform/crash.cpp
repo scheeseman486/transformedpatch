@@ -58,8 +58,29 @@ LONG WINAPI onCrash(EXCEPTION_POINTERS* e) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
+// The first to hear of a fault, also of one that never comes to onCrash: another program's file in this process, such as an
+// overlay, can put its own handler in that place. Some faults are expected by whoever causes them, so this only notes them.
+LONG WINAPI onFault(EXCEPTION_POINTERS* e) {
+    static LONG count = 0;
+    const DWORD code = e->ExceptionRecord->ExceptionCode;
+    constexpr DWORD kHeap = 0xc0000374, kFailFast = 0xc0000409, kNoFile = 0xc06d007e, kNoFunction = 0xc06d007f;
+    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_PRIV_INSTRUCTION &&
+        code != EXCEPTION_IN_PAGE_ERROR && code != kHeap && code != kFailFast && code != kNoFile && code != kNoFunction)
+        return EXCEPTION_CONTINUE_SEARCH;
+    if (InterlockedIncrement(&count) > 8)
+        return EXCEPTION_CONTINUE_SEARCH;
+    char where[160];
+    if (!describe(e->ExceptionRecord->ExceptionAddress, where))
+        std::snprintf(where, sizeof where, "%p, in no program file", e->ExceptionRecord->ExceptionAddress);
+    log::writeNow("fault 0x%08lx at %s, thread %lu", code, where, GetCurrentThreadId());
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 } // namespace
 
-void logCrashes() { SetUnhandledExceptionFilter(onCrash); }
+void logCrashes() {
+    SetUnhandledExceptionFilter(onCrash);
+    AddVectoredExceptionHandler(1, onFault);
+}
 
 } // namespace tl

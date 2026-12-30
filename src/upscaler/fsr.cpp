@@ -1,4 +1,5 @@
 // AMD FSR, from AMD's own signed libraries (FidelityFX SDK): antialiasing, upscaling and frame generation, on any card.
+#include "trace.h"
 #include "vendor.h"
 
 #include <stdio.h>
@@ -45,7 +46,7 @@ struct Fsr final : Vendor {
         const auto get = [&](auto& f, const char* name) { return (f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(reinterpret_cast<void*>(GetProcAddress(m, name)))) != nullptr; };
         if (!get(create, "ffxCreateContext") || !get(destroy, "ffxDestroyContext") || !get(configure, "ffxConfigure") || !get(query, "ffxQuery") || !get(dispatch, "ffxDispatch"))
             return snprintf(s->message, sizeof s->message, "amd_fidelityfx_loader_vk.dll isn't what it should be"), false;
-        device = {d->device, d->physical, d->vkGetDeviceProcAddr};
+        device = {d->device, d->physical, trace::calls(*d)};
         const uint32_t up = versions("upscaling", FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE), fg = versions("frame generation", FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION);
         s->upscales = up != 0;
         s->generates = fg != 0;
@@ -91,6 +92,7 @@ struct Fsr final : Vendor {
         u.fpMessage = message;
         const uint32_t r = create(&c.context, &u.header, nullptr);
         say("fsr upscaling %ux%u to %ux%u: %u", j.w, j.h, j.toW, j.toH, r);
+        trace::made("fsr upscaling");
         if (r) c = {};
         else name(&c.context, "upscaling");
 #ifdef TP_TUNE // tests only: FSR_KEYS="0=0.0 2=1.5"

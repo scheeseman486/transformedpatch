@@ -1,6 +1,7 @@
 // The helper: a 64-bit program that runs AMD's or Nvidia's upscaler for the game, which is 32-bit. The fix starts it, and it
 // ends with the game. It has no window and touches no files but its log. What the two say to each other is in link.h.
 #include "device.h"
+#include "trace.h"
 #include "../fix/user_folder.h"
 
 #include <stdarg.h>
@@ -30,7 +31,7 @@ struct Copy final : Vendor {
     void stop() override {}
 };
 
-constexpr int kAtOnce = 4; // jobs handed to the graphics card and not known to be done
+constexpr int kAtOnce = trace::kJobs; // jobs handed to the graphics card and not known to be done
 #ifdef TP_TIMES
 constexpr uint32_t kStamps = 3; // of the card's clock for each
 #else
@@ -91,6 +92,7 @@ struct Helper {
         VkPhysicalDeviceProperties2 p = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
         d.vkGetPhysicalDeviceProperties2(d.physical, &p);
         tick = p.properties.limits.timestampPeriod / 1e6f;
+        trace::start(d, order);
         prepare();
         return true;
     }
@@ -144,6 +146,8 @@ struct Helper {
         const VkCommandBufferBeginInfo b = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
         if (d.vkBeginCommandBuffer(c, &b)) return false;
         d.vkCmdResetQueryPool(c, times, at * kStamps, kStamps);
+        trace::begin(n, c);
+        trace::step(c, "start");
 
         const bool up = j.work == helper::Work::Upscale, plain = (up ? s.vendor : s.generator) == helper::Vendor::Copy;
         const auto reads = [&](int i) { return i == helper::Depth || i == helper::Was || i == helper::Motion || (up ? i == helper::Colour || i == helper::Exposure : i == helper::Screen); };
@@ -153,10 +157,12 @@ struct Helper {
         for (int i = 0; i < helper::kSlots; i++)
             if (pictures[i].image && (reads(i) || i == to)) take.add(pictures[i], i == to ? VK_IMAGE_LAYOUT_GENERAL : ready, VK_QUEUE_FAMILY_EXTERNAL, d.family);
         d.barriers(c, take);
+        trace::step(c, "taking the pictures");
         d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * kStamps);
         const auto picture = [&](int i) { return pictures[i].image ? &pictures[i] : nullptr; };
         const Pictures p = {picture(helper::Colour), picture(helper::Depth), picture(helper::Motion), picture(helper::Exposure), picture(helper::Result), picture(helper::Screen), picture(helper::Between), picture(helper::Was)};
         const bool ok = up ? vendor && vendor->upscale(c, j, p) : generator && s.generates && generator->generate(c, j, p);
+        trace::step(c, "all of the vendor's");
         d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * kStamps + 1);
 #ifdef TP_RECORD
         if (up) record(c, n, j);
@@ -164,6 +170,7 @@ struct Helper {
         for (int i = 0; i < helper::kSlots; i++)
             if (pictures[i].image && (reads(i) || i == to)) give.add(pictures[i], VK_IMAGE_LAYOUT_GENERAL, d.family, VK_QUEUE_FAMILY_EXTERNAL);
         d.barriers(c, give);
+        trace::step(c, "giving the pictures back");
 #ifdef TP_TIMES
         d.vkCmdWriteTimestamp(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, times, at * kStamps + 2);
 #endif
@@ -171,9 +178,12 @@ struct Helper {
             if (s.failed + 1 < n || !s.failed) say("job %llu failed", static_cast<unsigned long long>(n));
             s.failed = n;
         }
+        if (up) __atomic_store_n(&s.failing, ok ? 0 : s.failing + 1, __ATOMIC_RELEASE);
+        if (up && ok) __atomic_store_n(&s.worked, s.worked + 1, __ATOMIC_RELEASE);
         VkResult r = d.vkEndCommandBuffer(c);
         if (!r) r = d.submit(c, order, helper::given(n), helper::worked(n));
         if (r) say("job %llu isn't taken: %d", static_cast<unsigned long long>(n), r);
+        else trace::handed(n);
 #ifdef TP_RECORD
         write(n);
 #endif
@@ -186,12 +196,13 @@ struct Helper {
 void say(const char* f, ...) {
     if (!g_log) return;
     static const DWORD from = GetTickCount();
-    fprintf(g_log, "%7.1f  ", (GetTickCount() - from) / 1000.0);
+    char line[2048]; // in one piece, as more than one thread writes
+    const int n = snprintf(line, sizeof line, "%7.1f  ", (GetTickCount() - from) / 1000.0);
     va_list a;
     va_start(a, f);
-    vfprintf(g_log, f, a);
+    vsnprintf(line + n, sizeof line - n, f, a);
     va_end(a);
-    fputc('\n', g_log);
+    fprintf(g_log, "%s\n", line);
     fflush(g_log);
 }
 
@@ -206,7 +217,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR name, int) {
     static Helper h = {*s};
     const bool ok = h.start();
     if (!ok) say("%s", s->message);
-    else say("ready: %s, upscales %u, generates %u, %ux%u to %ux%u, shown at %ux%u", s->name, s->upscales, s->generates, s->w, s->h, s->upW, s->upH, s->toW, s->toH);
+    else trace::others(s->folder), say("ready: %s, upscales %u, generates %u, %ux%u to %ux%u, shown at %ux%u", s->name, s->upscales, s->generates, s->w, s->h, s->upW, s->upH, s->toW, s->toH);
     __atomic_store_n(&s->state, ok ? helper::State::Ready : helper::State::Failed, __ATOMIC_RELEASE);
     if (!ok) return 3;
 

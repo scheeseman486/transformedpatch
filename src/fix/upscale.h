@@ -30,6 +30,7 @@ struct Output { // the finished picture
 void update(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Output& o);
 bool ready(); // the helper is there
 bool gaveUp(); // it failed or ended, and won't be started again for what is wanted
+const char* why(); // it gave up, for the log
 bool generates(); // frames, as far as the last one tells: not in split-screen
 
 struct Camera {

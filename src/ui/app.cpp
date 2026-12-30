@@ -3,12 +3,15 @@
 #include "app/dlss_download.h"
 #include "app/setup.h"
 #include "app/steam_controls.h"
+#include "core/launch_check.h"
 #include "core/players.h"
 #include "launch/game_launcher.h"
 #include "platform/controllers.h"
 #include "platform/display.h"
+#include "platform/event_log.h"
 #include "platform/log.h"
 #include "platform/process.h"
+#include "platform/system_info.h"
 #include "platform/win.h"
 #include "fix/content_id.h"
 #include "racers/install.h"
@@ -435,6 +438,16 @@ void App::startBackgroundWork() {
     installFix();
     refreshRacers();
     refreshUpscalers();
+    logOthers(prof_.paths);
+    if (std::string text; win::readFile(prof_.paths.patchLog(), text))
+        if (const std::string line = antialiasingLine(text); !line.empty())
+            log::write("the last game: %s", line.c_str());
+    worker_.post([dir = prof_.paths.gameDir] {  // the last, as nobody waits for it
+        const std::vector<std::string> notes = windowsNotes(dir);
+        log::write("Windows' own notes, last 14 days: %s", notes.empty() ? "nothing about the game or the graphics driver" : "");
+        for (const std::string& n : notes)
+            log::write("  %s", n.c_str());
+    });
 }
 
 // Which of FSR's and DLSS's files are beside the game, for Display's anti-aliasing. A few file

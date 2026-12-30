@@ -3,6 +3,7 @@
 #include "core/launch_check.h"
 #include "platform/log.h"
 
+#include <psapi.h>
 #include <winternl.h>
 
 #include <cstdio>
@@ -30,6 +31,14 @@ std::string fileText(const std::wstring& path) {
     return std::to_string(a.nFileSizeLow) + " bytes";  // no version: DXVK gives Windows' own
 }
 
+// Windows' real build. Under a compatibility setting the function for it says what an old Windows would.
+std::string realBuild() {
+    wchar_t build[16] = {};
+    DWORD size = sizeof build;
+    RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuildNumber", RRF_RT_REG_SZ, nullptr, build, &size);
+    return win::u8(build);
+}
+
 } // namespace
 
 std::string osVersion() {
@@ -44,6 +53,8 @@ std::string osVersion() {
             std::snprintf(buf, sizeof buf, "Windows %lu.%lu build %lu", info.dwMajorVersion, info.dwMinorVersion,
                           info.dwBuildNumber);
             v = buf;
+            if (const std::string real = realBuild(); !real.empty() && real != std::to_string(info.dwBuildNumber))
+                v += ", really build " + real;
         }
     }
     using WineVersionFn = const char*(CDECL*)();
@@ -150,6 +161,27 @@ void logSystem(const Paths& paths) {
         log::write("compatibility settings, game: %s", c.c_str());
     if (const std::wstring layer = win::envVar(L"__COMPAT_LAYER"); !layer.empty())
         log::write("compatibility settings, inherited: %s", win::u8(layer).c_str());
+}
+
+void logOthers(const Paths& paths) {
+    HMODULE m[512];
+    DWORD size = 0;
+    wchar_t dir[MAX_PATH] = {};
+    const UINT n = GetWindowsDirectoryW(dir, MAX_PATH);
+    if (!n || n >= MAX_PATH || !K32EnumProcessModules(GetCurrentProcess(), m, sizeof m, &size))
+        return;
+    const std::wstring windows = dir;
+    std::string others;
+    for (DWORD i = 0; i < size / sizeof *m && i < std::size(m); ++i) {
+        wchar_t path[MAX_PATH] = {};
+        GetModuleFileNameW(m[i], path, MAX_PATH);
+        const auto in = [&](const std::wstring& folder) { return _wcsnicmp(path, folder.c_str(), folder.size()) == 0; };
+        // Not all of Windows' folder: a compatibility setting works through files in its AppPatch.
+        if (!*path || in(windows + L"\\System32\\") || in(windows + L"\\SysWOW64\\") || in(windows + L"\\WinSxS\\") || in(paths.gameDir + L"\\") || in(paths.exeDir + L"\\"))
+            continue;
+        others += (others.empty() ? "" : ", ") + win::u8(nameOf(path));
+    }
+    log::write("others' files in the launcher: %s", others.empty() ? "none" : others.c_str());
 }
 
 void logGameFolder(const Paths& paths) {

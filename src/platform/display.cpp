@@ -1,5 +1,6 @@
 #include "platform/display.h"
 
+#include "platform/log.h"
 #include "platform/win.h"
 
 #include <d3d9.h>
@@ -35,6 +36,7 @@ static HMODULE systemLibrary(const wchar_t* name) {
 
 std::vector<std::string> graphicsCards() {
     std::vector<std::string> out;
+    log::write("graphics cards: loading DXGI");  // a line for each step: launchers have ended somewhere in here (issues 5, 6)
     HMODULE lib = systemLibrary(L"\\dxgi.dll");
     if (!lib)
         return out;
@@ -47,21 +49,25 @@ std::vector<std::string> graphicsCards() {
             DXGI_ADAPTER_DESC1 d{};
             if (SUCCEEDED(a->GetDesc1(&d)))
                 out.push_back(win::u8(d.Description));
+            log::write("  %s, %04x:%04x", win::u8(d.Description).c_str(), d.VendorId, d.DeviceId);
             a->Release();
         }
         factory->Release();
     }
+    log::write("graphics cards: unloading DXGI");
     FreeLibrary(lib);
     return out;
 }
 
 std::vector<Adapter> enumerateAdapters() {
     std::vector<Adapter> out;
+    log::write("screens: loading Direct3D 9");
     HMODULE lib = systemLibrary(L"\\d3d9.dll");
     if (!lib)
         return out;
     using CreateFn = IDirect3D9*(WINAPI*)(UINT);
     const auto create = reinterpret_cast<CreateFn>(reinterpret_cast<void*>(GetProcAddress(lib, "Direct3DCreate9")));
+    log::write("screens: starting Direct3D 9");
     IDirect3D9* d3d = create ? create(D3D_SDK_VERSION) : nullptr;
     if (d3d) {
         const UINT count = d3d->GetAdapterCount();
@@ -85,10 +91,12 @@ std::vector<Adapter> enumerateAdapters() {
             std::sort(a.modes.begin(), a.modes.end(), [](DisplayMode x, DisplayMode y) {
                 return x.width != y.width ? x.width < y.width : x.height < y.height;
             });
+            log::write("  %s, %u sizes at 60 Hz", a.name.c_str(), static_cast<unsigned>(a.modes.size()));
             out.push_back(std::move(a));
         }
         d3d->Release();
     }
+    log::write("screens: unloading Direct3D 9");
     FreeLibrary(lib);
     return out;
 }

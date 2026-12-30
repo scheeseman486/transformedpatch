@@ -1,4 +1,5 @@
 #include "device.h"
+#include "trace.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -26,6 +27,7 @@ bool openDevice(vk::Device& d, Vendor* v, helper::Shared& s, Vendor* also) {
     for (const uint8_t b : s.card) any = any && !b;
     d.get = vk::loader();
     if (!d.get) return fail(why, "Vulkan isn't installed");
+    trace::system(s, d.get);
 #define GLOBAL(n) const auto n = reinterpret_cast<PFN_##n>(d.get(nullptr, #n))
 #define INSTANCE(n) const auto n = reinterpret_cast<PFN_##n>(d.get(d.instance, #n))
     GLOBAL(vkCreateInstance);
@@ -58,14 +60,17 @@ bool openDevice(vk::Device& d, Vendor* v, helper::Shared& s, Vendor* also) {
     vkEnumeratePhysicalDevices(d.instance, &n, cards.data());
     uint32_t version = 0;
     for (const VkPhysicalDevice c : cards) {
-        VkPhysicalDeviceIDProperties id = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+        VkPhysicalDeviceDriverProperties driver = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceIDProperties id = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES, &driver};
         VkPhysicalDeviceProperties2 p = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
         vkGetPhysicalDeviceProperties2(c, &p);
-        if (any ? p.properties.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU : memcmp(id.deviceUUID, s.card, sizeof id.deviceUUID) != 0) continue;
+        const bool ours = !d.physical && (any ? p.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU : !memcmp(id.deviceUUID, s.card, sizeof id.deviceUUID));
+        const uint32_t v = p.properties.driverVersion, api = p.properties.apiVersion;
+        say("%s: %s, %04x:%04x, driver %s %s (%u.%u.%u), Vulkan %u.%u.%u", ours ? "card" : "another card", p.properties.deviceName, p.properties.vendorID, p.properties.deviceID,
+            driver.driverName, driver.driverInfo, v >> 22, v >> 12 & 0x3ff, v & 0xfff, VK_API_VERSION_MAJOR(api), VK_API_VERSION_MINOR(api), VK_API_VERSION_PATCH(api));
+        if (!ours) continue;
         d.physical = c;
-        version = p.properties.apiVersion;
-        say("card: %s", p.properties.deviceName);
-        break;
+        version = api;
     }
     if (!d.physical) return fail(why, "the game's graphics card isn't there");
     if (version < VK_API_VERSION_1_2) return fail(why, "the graphics driver is too old: it needs Vulkan 1.2");
@@ -83,6 +88,7 @@ bool openDevice(vk::Device& d, Vendor* v, helper::Shared& s, Vendor* also) {
     vkEnumerateDeviceExtensionProperties(d.physical, nullptr, &n, nullptr);
     there.resize(n);
     vkEnumerateDeviceExtensionProperties(d.physical, nullptr, &n, there.data());
+    if (s.vendor == helper::Vendor::Fsr) trace::missing(d, there.data(), n);
     use = {VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME};
     for (const char* e : use)
         if (!has(there, e)) return fail(why, "the graphics driver can't share pictures between programs");

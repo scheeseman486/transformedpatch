@@ -59,7 +59,8 @@ add_library(tl_core STATIC
   src/core/players.cpp
   src/core/steam_layout.cpp
   src/core/tilt.cpp
-  src/core/launch_check.cpp)
+  src/core/launch_check.cpp
+  src/core/event_note.cpp)
 target_include_directories(tl_core PUBLIC src)
 target_link_libraries(tl_core PRIVATE tinyxml2)
 target_compile_options(tl_core PRIVATE -Wall -Wextra -Wshadow -Wconversion)
@@ -174,6 +175,7 @@ add_library(tl_win STATIC
   src/platform/picture_file.cpp
   src/platform/xinput_slots.cpp
   src/platform/crash.cpp
+  src/platform/event_log.cpp
   src/app/profile.cpp
   src/app/fix_install.cpp
   src/app/steam_controls.cpp
@@ -332,6 +334,7 @@ if(BUILD_TESTING AND EXISTS "${CMAKE_SOURCE_DIR}/tests/test_main.cpp")
     tests/test_quality.cpp
     tests/test_content_id.cpp
     tests/test_launch_check.cpp
+    tests/test_event_note.cpp
     src/ui/icons.cpp
     src/ui/nav.cpp
     src/ui/viewport.cpp)

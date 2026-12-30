@@ -49,4 +49,17 @@ std::string lastLogLine(std::string_view log) {
     return std::string(log);
 }
 
+std::string antialiasingLine(std::string_view log) {
+    constexpr std::string_view kStart = "] anti-aliasing: ";
+    const auto k = log.rfind(kStart);
+    if (k == std::string_view::npos)
+        return "";
+    std::string_view line = log.substr(k + 2);
+    line = line.substr(0, line.find_first_of("\r\n"));
+    std::string_view first = log.substr(0, log.find_first_of("\r\n")); // "[1] Transformed Fix 0.7.5, pid 312, 2026-12-31 02:51:15"
+    const auto comma = first.rfind(", ");
+    const std::string_view when = comma == std::string_view::npos ? "" : first.substr(comma + 2);
+    return std::string(when) + (when.empty() ? "" : ", ") + std::string(line);
+}
+
 } // namespace tl

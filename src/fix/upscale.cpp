@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <math.h>
+#include <stdarg.h>
 #include <string.h>
 #include <utility>
 
@@ -40,6 +41,14 @@ frame::Log g_log;
 wchar_t g_folder[MAX_PATH];
 Method g_want, g_wantBetween;
 bool g_gaveUp; // until something else is asked for
+char g_why[320];
+void giveUp(const char* f, ...) {
+    va_list a;
+    va_start(a, f);
+    vsnprintf(g_why, sizeof g_why, f, a);
+    va_end(a);
+    g_gaveUp = true;
+}
 frame::Picture g_depth, g_was;
 IDirect3DPixelShader9 *g_copy, *g_wasShader;
 
@@ -57,6 +66,7 @@ struct Link {
     DWORD frames[helper::kViews]; // when a view was last done, by the count below
     SRWLOCK lock; // for `lost` and the asking
     bool lost, quit, told;
+    enum class Result { Unknown, Works, Fails } result; // as the log has it
     HANDLE watcher;
 }* g_link;
 DWORD g_frame;
@@ -69,6 +79,24 @@ uint64_t reached(const Link& l) {
     uint64_t v = 0;
     l.d.vkGetSemaphoreCounterValue(l.d.device, l.order, &v);
     return v;
+}
+
+// For the log: how far the jobs are (link.h has the order), and whether the graphics card is still there for the game.
+void tell(const Link& l, const char* when) {
+    uint64_t v = 0;
+    const VkResult r = l.d.vkGetSemaphoreCounterValue(l.d.device, l.order, &v);
+    g_log("upscaler: %s: %u jobs given, %u finished, order at %u, %s; the game's graphics card is %s (%d)", when, unsigned(l.job), unsigned(v / 3), unsigned(v),
+          !v ? "nothing given yet" : v % 3 == 1 ? "the helper's turn" : v % 3 == 2 ? "the game's turn" : "all taken back", r ? "LOST" : "there", r);
+}
+// The game has 2 or 4 GB for everything, and sizes like 4K take much of it.
+void tellRoom(const char* when) {
+    uint64_t room = 0, largest = 0;
+    MEMORY_BASIC_INFORMATION m;
+    for (const char* at = nullptr; VirtualQuery(at, &m, sizeof m); at = static_cast<const char*>(m.BaseAddress) + m.RegionSize) {
+        if (m.State == MEM_FREE) room += m.RegionSize, largest = std::max<uint64_t>(largest, m.RegionSize);
+        if (uintptr_t(m.BaseAddress) + m.RegionSize < uintptr_t(at)) break; // around the end
+    }
+    g_log("upscaler: %s: %u MB of address space free in the game, the largest piece %u MB", when, unsigned(room >> 20), unsigned(largest >> 20));
 }
 
 // DXVK doesn't know of our copies. A picture freed before the card has made them would take its memory away under them, so
@@ -103,19 +131,26 @@ void waitForAll(Link& l) {
 DWORD WINAPI watch(void* p) {
     Link& l = *static_cast<Link*>(p);
     uint64_t stuck = 0;
-    DWORD since = 0;
+    DWORD since = 0, told = 0;
     for (;;) {
         bool gone = WaitForSingleObject(l.process, 250) == WAIT_OBJECT_0;
         const uint64_t now = reached(l);
         const bool working = now && now % 3 == 1; // a job was given and isn't done
-        if (!working || now != stuck) since = GetTickCount();
+        if (!working || now != stuck) since = told = GetTickCount();
         stuck = now;
+        if (!gone && working && GetTickCount() - told > 1000) {
+            told = GetTickCount();
+            tell(l, "waiting for the helper");
+        }
         if (!gone && working && GetTickCount() - since > kPatience) {
+            tell(l, "ending the helper, as its job takes over 4 s");
+            tellRoom("then");
             TerminateProcess(l.process, 5);
             WaitForSingleObject(l.process, 2000);
             gone = true;
         }
         if (!gone) continue;
+        tell(l, "the helper is gone");
         AcquireSRWLockExclusive(&l.lock);
         l.lost = true;
         const uint64_t last = l.job;
@@ -125,14 +160,17 @@ DWORD WINAPI watch(void* p) {
                 Sleep(30); // what it handed to the card before it ended may still come through
                 if (reached(l) != at) continue;
                 const VkSemaphoreSignalInfo i = {VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, nullptr, l.order, at + 1};
-                l.d.vkSignalSemaphore(l.d.device, &i);
+                const VkResult r = l.d.vkSignalSemaphore(l.d.device, &i);
+                if (r) g_log("upscaler: its job can't be called done (%d)", r);
             }
+        tell(l, "its jobs were called done");
         return 0;
     }
 }
 
 bool failed(const char* what, int r = 0) {
     g_log("upscaler: %s (%d)", what, r);
+    giveUp("%s (%d)", what, r);
     return false;
 }
 
@@ -256,6 +294,7 @@ bool start(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Outp
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     g_log("upscaler: starting, %ux%u to %ux%u", w, h, toW, toH);
+    tellRoom("started");
     return true;
 }
 
@@ -270,6 +309,7 @@ void stop() {
         CloseHandle(l->watcher);
     }
     waitForAll(*l);
+    if (l->lost) tell(*l, "stopped");
     if (l->process) CloseHandle(l->process);
     if (l->wake) CloseHandle(l->wake);
     if (l->d.vkDestroyImage) {
@@ -408,9 +448,10 @@ bool send(IDirect3DDevice9* dev, Link& l, helper::Job j, std::initializer_list<P
     const VkResult r1 = l.d.submit(in, l.order, 0, helper::given(n)), r2 = l.d.submit(out, l.order, helper::worked(n), helper::taken(n));
     v->ReleaseSubmissionQueue();
     TIMED(6);
+    if (n <= 3) g_log("upscaler: job %u is given, %ux%u to %ux%u (%d %d)", unsigned(n), j.w, j.h, j.toW, j.toH, r1, r2);
     if (!found || r1 || r2) {
         g_log("upscaler: pictures %d, %d %d", found, r1, r2);
-        g_gaveUp = true;
+        giveUp("a job can't be given to it (pictures %d, %d %d)", found, r1, r2);
     }
     return found && !r1 && !r2;
 }
@@ -470,6 +511,21 @@ bool distances(IDirect3DDevice9* dev, const Frame& f, frame::Picture& to, IDirec
     return true;
 }
 
+// For the log: whether what the player chose does its work. A vendor can start well and then fail every job, which leaves
+// the scene black: nothing takes its place, so the log has to say so.
+void tellResult(Link& l) {
+    if (g_want == Method::None) return;
+    constexpr uint32_t kSure = 10; // jobs in a row
+    const uint32_t failing = __atomic_load_n(&l.s->failing, __ATOMIC_ACQUIRE);
+    if (failing >= kSure && l.result != Link::Result::Fails) {
+        l.result = Link::Result::Fails;
+        g_log("anti-aliasing: %s is on, but it FAILS on every frame. Nothing takes its place, so the 3D scene can be black. upscaler.log has the error", l.s->name);
+    } else if (!failing && l.result != Link::Result::Works && __atomic_load_n(&l.s->worked, __ATOMIC_ACQUIRE) >= kSure && reached(l) / 3 >= kSure) {
+        l.result = Link::Result::Works;
+        g_log("anti-aliasing: %s is running, %ux%u to %ux%u", l.s->name, l.s->w, l.s->h, l.s->upW, l.s->upH);
+    }
+}
+
 // A cut or a teleport: the camera is somewhere it can't have moved to.
 bool jumped(const helper::Job& now, const helper::Job& last) {
     float gone = 0, turned = 0;
@@ -517,6 +573,7 @@ Method wanted() { return g_want; }
 bool active() { return g_want != Method::None || g_wantBetween != Method::None; }
 bool ready() { return g_link && !g_link->lost && g_link->s && __atomic_load_n(&g_link->s->state, __ATOMIC_ACQUIRE) == helper::State::Ready; }
 bool gaveUp() { return g_gaveUp; }
+const char* why() { return g_why; }
 bool generates() { return g_wantBetween != Method::None && ready() && g_lastScenes == 1; }
 
 void update(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Output& o) {
@@ -535,18 +592,21 @@ void update(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Out
             if (g_wantBetween != Method::None && !l.s->generates) g_log("frame generation: this graphics card can't run it");
             if (g_want != Method::None && !l.s->upscales) { // else the game's FXAA would be off with nothing in its place
                 g_log("upscaler: this graphics card can't run %s's anti-aliasing", l.s->name);
-                g_gaveUp = true;
+                giveUp("this graphics card can't run it");
                 stop();
                 return;
             }
         }
         letGo(l, reached(l) / 3);
+        tellResult(l);
         const bool failed = state == helper::State::Failed;
         if (failed || l.lost) {
             DWORD code = 0;
             GetExitCodeProcess(l.process, &code);
             g_log("upscaler: %s (%lu)", failed ? l.s->message : "the helper has ended", code);
-            g_gaveUp = true;
+            if (failed) giveUp("%s", l.s->message);
+            else if (code == 5) giveUp("a job took over %lu s, so TransformedUpscaler.exe was ended", kPatience / 1000);
+            else giveUp("TransformedUpscaler.exe ended by itself (%lu)", code);
             stop();
             return;
         }
@@ -679,6 +739,7 @@ void update(IDirect3DDevice9*, UINT, UINT, UINT, UINT, const Output&) {}
 bool between(IDirect3DDevice9*, IDirect3DTexture9*, IDirect3DTexture9*, IDirect3DTexture9*) { return false; }
 bool ready() { return false; }
 bool gaveUp() { return false; }
+const char* why() { return ""; }
 bool generates() { return false; }
 bool run(IDirect3DDevice9*, const Frame&) { return false; }
 void finished(IDirect3DDevice9*, IDirect3DTexture9*) {}
