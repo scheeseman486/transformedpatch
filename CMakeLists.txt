@@ -7,6 +7,11 @@ endif()
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
   message(FATAL_ERROR "Transformed Patch is 32-bit only, like the game.")
 endif()
+# Reading Windows' event log is there for GitHub issue 6 only, and goes before the next major release.
+if(PROJECT_VERSION VERSION_GREATER_EQUAL 0.8)
+  message(FATAL_ERROR "Delete the event log reading before this release: src/platform/event_log.*, src/core/event_note.*, "
+                      "tests/test_event_note.cpp, windowsNotes() in src/ui/app.cpp and src/app/report.cpp, their lines here, and this check.")
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
