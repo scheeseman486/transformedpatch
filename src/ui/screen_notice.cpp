@@ -48,10 +48,9 @@ void drawNotice(Ctx& c) {
     AppState& st = c.st;
     Profile& prof = *st.profile;
     if (st.compatibility.any()) {
-        const bool ours = st.compatibility.own();  // else it's on another program's file, such as Steam's
         const Choice kChoices[] = {{"compatnever", "Don't show again", ButtonStyle::Outline},
                                    {"compatgo", "Continue", ButtonStyle::Light},
-                                   {"compatopen", ours ? "Open Properties" : "Quit", ButtonStyle::Primary}};
+                                   {"compatquit", "Quit", ButtonStyle::Primary}};
         const int i = notice(c, "COMPATIBILITY MODE", compatibilityText(st.compatibility), kChoices, 1);
         if (i == 0) {
             prof.prefs.compatibilityWarning = false;
@@ -59,9 +58,7 @@ void drawNotice(Ctx& c) {
         }
         if (i == 0 || i == 1)
             st.compatibility = {};
-        if (i == 2 && ours)
-            st.requestProperties = true;
-        else if (i == 2)
+        if (i == 2)
             st.requestQuit = true, st.quitWhy = "the compatibility message";
         return;
     }

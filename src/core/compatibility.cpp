@@ -89,9 +89,13 @@ std::string compatibilityText(const CompatibilityModes& m) {
     if (!m.launcher.empty() && !m.launcherOwn)
         s += " The launcher's mode isn't its own setting, so it most likely comes from " + (m.parent.empty() ? "the program that" : m.parent + ", which") +
              " started it. Look in that program's Properties, under Compatibility.";
-    if (m.own())
-        s += " To turn it off, " + std::string(m.forAll ? "click \"Change settings for all users\", " : "") +
-             "clear \"Run this program in compatibility mode\" and start the launcher again.";
+    if (m.own()) {
+        const std::string launcher = m.launcherOwn ? "Launcher.exe" : "", game = m.game.empty() ? "" : "ASN_App_PcDx9_Final.exe";
+        s += std::string(" To turn ") + (m.launcher.empty() || m.launcherOwn ? "it off" : "off the game's mode") + ", open the Properties of " + launcher +
+             (launcher.empty() || game.empty() ? "" : " and ") + game + " in Windows. On the Compatibility tab, " +
+             (m.forAll ? "click \"Change settings for all users\" and " : "") +
+             "clear \"Run this program in compatibility mode\", then start the launcher again.";
+    }
     return s;
 }
 

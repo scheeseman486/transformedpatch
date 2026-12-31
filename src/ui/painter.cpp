@@ -128,6 +128,9 @@ void forEachLine(ImFont* font, float sizePx, float widthPx, std::string_view t, 
             line(std::string_view{});
         while (s < paraEnd) {
             const char* lineEnd = font->CalcWordWrapPosition(sizePx, s, paraEnd, widthPx);
+            // It breaks after any quote mark. One that opens goes with its word, on the next line.
+            if (lineEnd < paraEnd && lineEnd - s > 2 && lineEnd[-1] == '"' && lineEnd[-2] == ' ')
+                --lineEnd;
             if (lineEnd <= s)
                 lineEnd = s + 1;
             line(std::string_view(s, static_cast<std::size_t>(lineEnd - s)));

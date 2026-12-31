@@ -24,7 +24,6 @@
 
 #include <functional>
 #include <SDL3/SDL.h>
-#include <shellapi.h>
 #include <imgui.h>
 #include <imgui_impl_sdlrenderer3.h>
 
@@ -241,7 +240,6 @@ private:
     void startBackgroundWork();
     void begin();
     void settleTrial();
-    void openProperties();
     void refreshPads();
     void rebuildPads();
     std::string sdlPadText(SDL_JoystickID id);
@@ -463,24 +461,6 @@ void App::settleTrial() {
     prof_.trialSettled = true;
     st_.trialAnswer = 0;
     redraw_ = std::max(redraw_, 2);
-}
-
-// Windows' own windows for them, with the Compatibility page.
-void App::openProperties() {
-    wchar_t self[MAX_PATH * 2] = {};
-    GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
-    for (const std::wstring& file : {st_.compatibility.launcherOwn ? std::wstring(self) : L"", st_.compatibility.game.empty() ? L"" : prof_.paths.gameExe()}) {
-        if (file.empty())
-            continue;
-        SHELLEXECUTEINFOW e = {};
-        e.cbSize = sizeof e;
-        e.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI;
-        e.hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-        e.lpVerb = L"properties";
-        e.lpFile = file.c_str();
-        if (!ShellExecuteExW(&e))
-            log::write("properties don't open (%lu)", static_cast<unsigned long>(GetLastError()));
-    }
 }
 
 void App::startBackgroundWork() {
@@ -1668,10 +1648,6 @@ void App::applyRequests() {
     if (st_.requestOpenPage) {
         openPage(st_.requestOpenPage);
         st_.requestOpenPage = nullptr;
-    }
-    if (st_.requestProperties) {
-        st_.requestProperties = false;
-        openProperties();
     }
     if (st_.requestReset) {
         st_.requestReset = false;
