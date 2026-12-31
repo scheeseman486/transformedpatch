@@ -72,13 +72,22 @@ struct Link {
 DWORD g_frame;
 ULONGLONG g_last;
 float g_ms = 16.7f;
-int g_preset;
+int g_preset, g_fsr = 3;
 bool g_debug;
+void (*g_note)(Trial, const char*);
+void note(const Link& l, Trial t) {
+    if (g_note && g_want != Method::None) g_note(t, __atomic_load_n(&l.s->state, __ATOMIC_ACQUIRE) == helper::State::Ready ? l.s->name : "");
+}
 
 uint64_t reached(const Link& l) {
     uint64_t v = 0;
     l.d.vkGetSemaphoreCounterValue(l.d.device, l.order, &v);
     return v;
+}
+
+bool cardLost(const Link& l) {
+    uint64_t v;
+    return l.d.vkGetSemaphoreCounterValue(l.d.device, l.order, &v) != VK_SUCCESS;
 }
 
 // For the log: how far the jobs are (link.h has the order), and whether the graphics card is still there for the game.
@@ -132,9 +141,16 @@ DWORD WINAPI watch(void* p) {
     Link& l = *static_cast<Link*>(p);
     uint64_t stuck = 0;
     DWORD since = 0, told = 0;
+    bool hung = false;
     for (;;) {
         bool gone = WaitForSingleObject(l.process, 250) == WAIT_OBJECT_0;
         const uint64_t now = reached(l);
+        // Lost while it had a job, or before it ever finished some: taken as its doing.
+        if (!hung && l.job && (stuck % 3 == 1 || l.result != Link::Result::Works) && cardLost(l)) {
+            hung = true;
+            tell(l, "the graphics card stopped");
+            note(l, Trial::Hung);
+        }
         const bool working = now && now % 3 == 1; // a job was given and isn't done
         if (!working || now != stuck) since = told = GetTickCount();
         stuck = now;
@@ -145,6 +161,7 @@ DWORD WINAPI watch(void* p) {
         if (!gone && working && GetTickCount() - since > kPatience) {
             tell(l, "ending the helper, as its job takes over 4 s");
             tellRoom("then");
+            if (!hung && l.result != Link::Result::Works) hung = true, note(l, Trial::Hung); // later on it may just be slow, as after sleep
             TerminateProcess(l.process, 5);
             WaitForSingleObject(l.process, 2000);
             gone = true;
@@ -155,7 +172,7 @@ DWORD WINAPI watch(void* p) {
         l.lost = true;
         const uint64_t last = l.job;
         ReleaseSRWLockExclusive(&l.lock);
-        for (uint64_t at; (at = reached(l)) < helper::worked(last) && last; Sleep(5))
+        for (uint64_t at; (at = reached(l)) < helper::worked(last) && last && !cardLost(l); Sleep(5)) // a lost card counts no further
             if (at % 3 == 1) {
                 Sleep(30); // what it handed to the card before it ended may still come through
                 if (reached(l) != at) continue;
@@ -163,7 +180,7 @@ DWORD WINAPI watch(void* p) {
                 const VkResult r = l.d.vkSignalSemaphore(l.d.device, &i);
                 if (r) g_log("upscaler: its job can't be called done (%d)", r);
             }
-        tell(l, "its jobs were called done");
+        tell(l, cardLost(l) ? "nothing more to wait for" : "its jobs were called done");
         return 0;
     }
 }
@@ -207,6 +224,7 @@ bool start(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Outp
     s.version = helper::kVersion;
     s.size = sizeof s;
     s.preset = uint32_t(g_preset);
+    s.fsr = uint32_t(g_fsr);
     s.vendor = vendorOf(g_want);
     s.generator = vendorOf(g_wantBetween);
     s.w = w;
@@ -291,6 +309,7 @@ bool start(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Outp
     if (!group || !SetInformationJobObject(group, JobObjectExtendedLimitInformation, &limit, sizeof limit) || !AssignProcessToJobObject(group, pi.hProcess))
         g_log("upscaler: not tied to the game (%lu)", GetLastError()); // it still looks for itself
     l.watcher = CreateThread(nullptr, 64 << 10, watch, &l, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+    note(l, Trial::Starting); // making its parts already gives the card work
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     g_log("upscaler: starting, %ux%u to %ux%u", w, h, toW, toH);
@@ -443,6 +462,7 @@ bool send(IDirect3DDevice9* dev, Link& l, helper::Job j, std::initializer_list<P
     l.d.vkEndCommandBuffer(out);
 
     TIMED(4);
+    if (n == 1) note(l, Trial::Starting);
     v->LockSubmissionQueue();
     TIMED(5);
     const VkResult r1 = l.d.submit(in, l.order, 0, helper::given(n)), r2 = l.d.submit(out, l.order, helper::worked(n), helper::taken(n));
@@ -519,9 +539,11 @@ void tellResult(Link& l) {
     const uint32_t failing = __atomic_load_n(&l.s->failing, __ATOMIC_ACQUIRE);
     if (failing >= kSure && l.result != Link::Result::Fails) {
         l.result = Link::Result::Fails;
+        note(l, Trial::Over);
         g_log("anti-aliasing: %s is on, but it FAILS on every frame. Nothing takes its place, so the 3D scene can be black. upscaler.log has the error", l.s->name);
     } else if (!failing && l.result != Link::Result::Works && __atomic_load_n(&l.s->worked, __ATOMIC_ACQUIRE) >= kSure && reached(l) / 3 >= kSure) {
         l.result = Link::Result::Works;
+        note(l, Trial::Over);
         g_log("anti-aliasing: %s is running, %ux%u to %ux%u", l.s->name, l.s->w, l.s->h, l.s->upW, l.s->upH);
     }
 }
@@ -568,12 +590,15 @@ void want(Method antialiasing, Method generation) {
 }
 
 void preset(int dlss) { g_preset = dlss; }
+void fsrVersion(int major) { g_fsr = major == 4 ? 4 : 3; }
+void onTrial(void (*f)(Trial, const char*)) { g_note = f; }
 void debugPicture(bool on) { g_debug = on; }
 Method wanted() { return g_want; }
 bool active() { return g_want != Method::None || g_wantBetween != Method::None; }
 bool ready() { return g_link && !g_link->lost && g_link->s && __atomic_load_n(&g_link->s->state, __ATOMIC_ACQUIRE) == helper::State::Ready; }
 bool gaveUp() { return g_gaveUp; }
 const char* why() { return g_why; }
+bool unproven() { return g_link && g_link->s && g_link->job && !__atomic_load_n(&g_link->s->worked, __ATOMIC_ACQUIRE); }
 bool generates() { return g_wantBetween != Method::None && ready() && g_lastScenes == 1; }
 
 void update(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Output& o) {
@@ -589,6 +614,9 @@ void update(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Out
         if (state == helper::State::Ready && !l.told) {
             l.told = true;
             g_log("upscaler: %s is ready", l.s->name);
+            if (!l.job) note(l, Trial::Over); // until the first job
+            if (l.s->vendor == helper::Vendor::Fsr && l.s->newest && l.s->newest < l.s->fsr)
+                g_log("upscaler: FSR %u was chosen, but AMD's library has none for this graphics card and driver, so it's %s", l.s->fsr, l.s->name);
             if (g_wantBetween != Method::None && !l.s->generates) g_log("frame generation: this graphics card can't run it");
             if (g_want != Method::None && !l.s->upscales) { // else the game's FXAA would be off with nothing in its place
                 g_log("upscaler: this graphics card can't run %s's anti-aliasing", l.s->name);
@@ -604,6 +632,8 @@ void update(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Out
             DWORD code = 0;
             GetExitCodeProcess(l.process, &code);
             g_log("upscaler: %s (%lu)", failed ? l.s->message : "the helper has ended", code);
+            // Ending before anything worked is as bad as hanging. Not 2: a helper of another version. Over doesn't undo Hung.
+            note(l, l.result != Link::Result::Works && (cardLost(l) || (!failed && code != 2)) ? Trial::Hung : Trial::Over);
             if (failed) giveUp("%s", l.s->message);
             else if (code == 5) giveUp("a job took over %lu s, so TransformedUpscaler.exe was ended", kPatience / 1000);
             else giveUp("TransformedUpscaler.exe ended by itself (%lu)", code);
@@ -732,6 +762,8 @@ const char* missing(const wchar_t*, Method antialiasing, Method generation) {
 void install(const wchar_t*, frame::Log) {}
 void want(Method, Method) {}
 void preset(int) {}
+void fsrVersion(int) {}
+void onTrial(void (*)(Trial, const char*)) {}
 void debugPicture(bool) {}
 Method wanted() { return Method::None; }
 bool active() { return false; }
@@ -740,6 +772,7 @@ bool between(IDirect3DDevice9*, IDirect3DTexture9*, IDirect3DTexture9*, IDirect3
 bool ready() { return false; }
 bool gaveUp() { return false; }
 const char* why() { return ""; }
+bool unproven() { return false; }
 bool generates() { return false; }
 bool run(IDirect3DDevice9*, const Frame&) { return false; }
 void finished(IDirect3DDevice9*, IDirect3DTexture9*) {}

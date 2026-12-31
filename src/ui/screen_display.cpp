@@ -196,6 +196,13 @@ void antialiasingSection(Ctx& c, float x, float y, float w) {
         lockedRow(c, {x, y, w, 60}, "Upscaling", "FSR or DLSS only");
         y += 70;
     }
+    // Only where there's a choice. The library has the last word (upscaler/fsr.cpp), and the log says what runs.
+    if (aa == kAaFsr && fsr && (p.fsrVersion == 4 || std::any_of(st.cards.begin(), st.cards.end(), [](const std::string& n) { return offersFsr4(n); }))) {
+        static const char* const kVersions[] = {"3.1", "4"};
+        p.fsrVersion = optionRow(c, makeId("fsrversion"), {x, y, w, 60}, "FSR version", kVersions, p.fsrVersion == 4, 14) ? 4 : 3;
+        rowNote(c, x, y + 60, p.fsrVersion == 4 ? "Costs more, least on RX 9000. 3.1 is used if your driver lacks it" : "Recommended. Runs on every card");
+        y += 98;
+    }
     if (aa == kAaDlss && dlss) {
         // Measured on an RTX 3090 (docs/TEMPORAL.md).
         static const char* const kPresets[] = {"K", "L", "M", "J", "Auto"};

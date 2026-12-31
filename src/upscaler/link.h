@@ -11,7 +11,7 @@
 
 namespace helper {
 
-constexpr uint32_t kVersion = 9;
+constexpr uint32_t kVersion = 10;
 constexpr int kViews = 4, kJobs = 16; // jobs kept at a time; more than can be on their way
 
 constexpr uint64_t given(uint64_t job) { return job * 3 - 2; }
@@ -52,6 +52,7 @@ struct Shared {
     State state;
     uint32_t hdr;       // the finished picture is HDR10
     uint32_t preset; // DLSS's model, as its library counts them. 0: its own choice
+    uint32_t fsr, newest; // which FSR is wanted, 3 or 4, and the newest that AMD's library has for this card (0: not known yet)
     uint32_t w, h;     // of the scene as it's drawn: the largest
     uint32_t upW, upH; // and as it comes out of the antialiasing
     uint32_t toW, toH; // of the finished picture

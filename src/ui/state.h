@@ -3,6 +3,7 @@
 // set requests (launch, quit, window mode) that the shell carries out after the frame.
 
 #include "app/profile.h"
+#include "core/compatibility.h"
 #include "core/binder.h"
 #include "ui/art.h"
 #include "ui/glyphs.h"
@@ -117,6 +118,11 @@ struct AppState {
 
     bool banner = false;  // "Recommended settings applied" (first run)
     std::string error;    // shown on Main when a launch fails
+    CompatibilityModes compatibility;  // to be told about
+    // Something the player has to answer first (drawNotice).
+    bool notice() const { return compatibility.any() || (profile->trial && !trialAnswer); }
+    int trialAnswer = 0;  // to profile->trial: 1 off, 2 keep. Taken once the patch's settings are read (App::settleTrial)
+    bool requestProperties = false;  // Windows' Properties of the files in a compatibility mode
     bool launchMenu = false;  // the menu beside LAUNCH is open
 
     // Auto launch (docs/PLAN.md §6): progress 0..1 while counting.

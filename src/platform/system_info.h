@@ -1,6 +1,7 @@
 #pragma once
 // What the log and the report say about the system a launch happens on. All of it is read, nothing changed.
 
+#include "core/compatibility.h"
 #include "platform/paths.h"
 #include "platform/win.h"
 
@@ -25,6 +26,7 @@ std::string parentOf(HANDLE process);
 bool elevated();  // running as administrator
 // Compatibility settings Windows has for a program (its Properties, Compatibility), "~ RUNASADMIN HIGHDPIAWARE", or "".
 std::string compatibilityOf(const std::wstring& exe);
+CompatibilityModes compatibilityModes(const Paths& paths);
 
 // The first lines of the log: the system, how the launcher was started, and where it is.
 void logSystem(const Paths& paths);

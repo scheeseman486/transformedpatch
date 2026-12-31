@@ -31,6 +31,7 @@ struct PatchSettings {
     bool steamInput = false;    // controllers through Steam Input's actions, where they're on a layout of ours
     int gyro = 0;               // the motion sensors, through steamInput: 0 unused, 1 a flick is a stunt, 2 tilting steers too
     int upscaler = 0;    // anti-aliasing in place of the game's FXAA: 0 none, 1 FSR, 2 DLSS (3: a copy, for tests)
+    int fsrVersion = 3;   // 3: FSR 3.1, any card; 4: FSR 4, some Radeons
     int dlssPreset = 11;  // DLSS's model, as its library counts them: see dlssPresetFromName. 11 is K
     int upscaling = 0;    // how much smaller than the screen FSR and DLSS get the scene: see upscalingFromName
 

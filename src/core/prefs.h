@@ -11,6 +11,7 @@ struct LauncherPrefs {
     int windowWidth = 0;        // 0: the default 1280 x 720
     int windowHeight = 0;
     bool launchingPadIsPlayer1 = true;
+    bool compatibilityWarning = true;  // says so when Windows runs it or the game as on an older Windows
     bool keyboardFallback = true;  // the keyboard drives Player 1, also besides a controller
 
     friend bool operator==(const LauncherPrefs&, const LauncherPrefs&) = default;

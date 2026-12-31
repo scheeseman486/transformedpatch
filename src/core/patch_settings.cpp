@@ -267,6 +267,7 @@ PatchSettings readPatchSettings(std::string_view text) {
     whole("Graphics", "SplitScreenLayout", s.splitScreenLayout, 0, 1);
     flag("Graphics", "FixTrackDecals", s.fixTrackDecals);
     whole("Graphics", "Upscaler", s.upscaler, 0, 3);
+    whole("Graphics", "FsrVersion", s.fsrVersion, 3, 4);
     if (const auto v = value(text, "Graphics", "DlssPreset"); v && dlssPresetFromName(*v) >= 0)
         s.dlssPreset = dlssPresetFromName(*v);  // anything else: K, as the patch does
     if (const auto v = value(text, "Graphics", "Upscaling"))
@@ -306,6 +307,7 @@ std::string updatePatchSettings(std::string_view text, const PatchSettings& was,
     put("Graphics", "SplitScreenLayout", n(was.splitScreenLayout), n(now.splitScreenLayout));
     put("Graphics", "FixTrackDecals", n(was.fixTrackDecals), n(now.fixTrackDecals));
     put("Graphics", "Upscaler", n(was.upscaler), n(now.upscaler));
+    put("Graphics", "FsrVersion", n(was.fsrVersion), n(now.fsrVersion));
     if (was.dlssPreset != now.dlssPreset)
         out = setIniValue(out, "Graphics", "DlssPreset", dlssPresetName(now.dlssPreset));
     if (was.upscaling != now.upscaling)

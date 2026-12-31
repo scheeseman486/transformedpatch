@@ -6,9 +6,11 @@
 #include "core/ini.h"
 #include "core/patch_settings.h"
 #include "core/prefs.h"
+#include "core/upscaler_trial.h"
 #include "platform/display.h"
 #include "platform/paths.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,8 @@ struct Profile {
     PatchSettings patch;
     PatchSettings patchSaved;  // as last read or written
     bool patchDirty = false;
+    std::optional<UpscalerTrial> trial;  // the last game ended with FSR or DLSS starting, and the player hasn't been told
+    bool trialSettled = false;           // they have: saving forgets it
 };
 
 // Reads launcher.ini and settings.xml. Never writes.

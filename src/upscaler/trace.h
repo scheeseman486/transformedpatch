@@ -11,7 +11,6 @@ constexpr int kJobs = 4; // at a time, like the helper's own
 
 void system(const helper::Shared& s, PFN_vkGetInstanceProcAddr get); // Windows, compatibility settings, Vulkan's layers
 void others(const wchar_t* folder); // programs' files in this process that are neither Windows' nor ours, such as overlays
-void missing(vk::Device& d, const VkExtensionProperties* there, uint32_t count); // extensions AMD's sample uses that this doesn't
 
 void start(vk::Device& d, VkSemaphore order);
 PFN_vkGetDeviceProcAddr calls(vk::Device& d); // the way to Vulkan for the vendor, with what it does noted

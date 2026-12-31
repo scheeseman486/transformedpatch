@@ -17,6 +17,7 @@ LauncherPrefs readPrefs(const Ini& ini) {
     p.windowHeight = ini.getInt("launcher", "windowHeight", 0);
     if (p.windowWidth < kMinWindowWidth || p.windowHeight < kMinWindowHeight)
         p.windowWidth = p.windowHeight = 0;
+    p.compatibilityWarning = ini.getInt("launcher", "compatibilityWarning", 1) != 0;
     p.launchingPadIsPlayer1 = ini.getInt("controls", "launchingPadIsPlayer1", 1) != 0;
     p.keyboardFallback = ini.getInt("controls", "keyboardFallback", 1) != 0;
     return p;
@@ -32,6 +33,7 @@ void writePrefs(Ini& ini, const LauncherPrefs& p) {
         ini.remove("launcher", "windowWidth");
         ini.remove("launcher", "windowHeight");
     }
+    ini.setInt("launcher", "compatibilityWarning", p.compatibilityWarning ? 1 : 0);
     ini.setInt("controls", "launchingPadIsPlayer1", p.launchingPadIsPlayer1 ? 1 : 0);
     ini.setInt("controls", "keyboardFallback", p.keyboardFallback ? 1 : 0);
 }

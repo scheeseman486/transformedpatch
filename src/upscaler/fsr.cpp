@@ -20,6 +20,43 @@ FfxApiResource resource(const vk::Image* i, uint32_t state) {
     return ffxApiGetResourceVK(reinterpret_cast<void*>(i->image), ffxApiGetImageResourceDescriptionVK(i->image, i->info, 0), state);
 }
 
+// AMD's cards have memory of kinds that are never cached, last in their list, and AMD's library can end up in it. It's slow,
+// and only allowed with an extension that is off here. So the library is told that nothing fits in there.
+PFN_vkGetDeviceProcAddr g_get;
+uint32_t g_uncached; // a bit for each kind
+uint32_t cached(uint32_t types) { return types & ~g_uncached ? types & ~g_uncached : types; }
+
+#define SIMPLE(name, Of)                                                                \
+    PFN_vk##name o_##name;                                                              \
+    void VKAPI_PTR name(VkDevice d, Of what, VkMemoryRequirements* r) {                 \
+        o_##name(d, what, r);                                                           \
+        r->memoryTypeBits = cached(r->memoryTypeBits);                                  \
+    }
+#define LONGER(name, Of)                                                                \
+    PFN_vk##name o_##name;                                                              \
+    void VKAPI_PTR name(VkDevice d, const Of* what, VkMemoryRequirements2* r) {         \
+        o_##name(d, what, r);                                                           \
+        r->memoryRequirements.memoryTypeBits = cached(r->memoryRequirements.memoryTypeBits); \
+    }
+SIMPLE(GetBufferMemoryRequirements, VkBuffer)
+SIMPLE(GetImageMemoryRequirements, VkImage)
+LONGER(GetBufferMemoryRequirements2, VkBufferMemoryRequirementsInfo2)
+LONGER(GetImageMemoryRequirements2, VkImageMemoryRequirementsInfo2)
+LONGER(GetDeviceBufferMemoryRequirements, VkDeviceBufferMemoryRequirements)
+LONGER(GetDeviceImageMemoryRequirements, VkDeviceImageMemoryRequirements)
+#undef SIMPLE
+#undef LONGER
+
+PFN_vkVoidFunction VKAPI_PTR withoutUncached(VkDevice d, const char* name) {
+    const PFN_vkVoidFunction f = g_get(d, name);
+#define OURS(n) \
+    if (f && (!strcmp(name, "vk" #n) || !strcmp(name, "vk" #n "KHR"))) return o_##n = reinterpret_cast<PFN_vk##n>(f), reinterpret_cast<PFN_vkVoidFunction>(n);
+    OURS(GetBufferMemoryRequirements) OURS(GetImageMemoryRequirements) OURS(GetBufferMemoryRequirements2) OURS(GetImageMemoryRequirements2)
+    OURS(GetDeviceBufferMemoryRequirements) OURS(GetDeviceImageMemoryRequirements)
+#undef OURS
+    return f;
+}
+
 struct Fsr final : Vendor {
     vk::Device* d = nullptr;
     helper::Shared* s = nullptr;
@@ -29,6 +66,10 @@ struct Fsr final : Vendor {
     PfnFfxQuery query = nullptr;
     PfnFfxDispatch dispatch = nullptr;
     VkDeviceContext device = {};
+
+    // Of what the library offers this card, the newest of the wanted FSR (link.h), or the newest below it. The library's
+    // own choice would be the newest of all: FSR 4 on a Radeon, which hung an RX 6850M XT and costs much more there.
+    ffxOverrideVersion useUpscaling = {{FFX_API_DESC_TYPE_OVERRIDE_VERSION, nullptr}, 0}, useBetween = useUpscaling;
 
     struct Context {
         ffxContext context;
@@ -46,15 +87,21 @@ struct Fsr final : Vendor {
         const auto get = [&](auto& f, const char* name) { return (f = reinterpret_cast<std::remove_reference_t<decltype(f)>>(reinterpret_cast<void*>(GetProcAddress(m, name)))) != nullptr; };
         if (!get(create, "ffxCreateContext") || !get(destroy, "ffxDestroyContext") || !get(configure, "ffxConfigure") || !get(query, "ffxQuery") || !get(dispatch, "ffxDispatch"))
             return snprintf(s->message, sizeof s->message, "amd_fidelityfx_loader_vk.dll isn't what it should be"), false;
-        device = {d->device, d->physical, trace::calls(*d)};
-        const uint32_t up = versions("upscaling", FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE), fg = versions("frame generation", FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION);
+        g_get = trace::calls(*d);
+        VkPhysicalDeviceMemoryProperties memory;
+        d->vkGetPhysicalDeviceMemoryProperties(d->physical, &memory);
+        for (uint32_t i = 0; i < memory.memoryTypeCount; i++)
+            if (memory.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD) g_uncached |= 1u << i;
+        if (g_uncached) say("fsr: kept out of the uncached memory (kinds %#x)", g_uncached);
+        device = {d->device, d->physical, g_uncached ? withoutUncached : g_get};
+        const uint32_t up = versions("upscaling", FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE, useUpscaling), fg = versions("frame generation", FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, useBetween);
         s->upscales = up != 0;
         s->generates = fg != 0;
         if (!up && !fg) return snprintf(s->message, sizeof s->message, "FSR has nothing for this graphics card"), false;
         return true;
     }
 
-    uint32_t versions(const char* what, uint64_t type) {
+    uint32_t versions(const char* what, uint64_t type, ffxOverrideVersion& use) {
         uint64_t n = 0, ids[16] = {};
         const char* names[16] = {};
         ffxQueryDescGetVersions q = {{FFX_API_QUERY_DESC_TYPE_GET_VERSIONS, nullptr}, type, &device, &n, nullptr, nullptr};
@@ -64,7 +111,21 @@ struct Fsr final : Vendor {
         q.versionNames = names;
         const uint32_t r2 = n ? query(nullptr, &q.header) : 0;
         say("fsr %s: %u versions (%u, %u)", what, unsigned(n), r, r2);
-        for (uint64_t i = 0; i < n; i++) say("  %s", names[i] ? names[i] : "?");
+        // "4.1.2" as a number to compare, 0 if it doesn't start with one
+        const auto number = [](const char* s) {
+            unsigned a = 0, b = 0, c = 0;
+            return s && sscanf(s, "%u.%u.%u", &a, &b, &c) >= 1 ? a << 20 | (b & 0x3ff) << 10 | (c & 0x3ff) : 0u;
+        };
+        uint32_t best = 0, newest = 0;
+        const char* chosen = nullptr;
+        for (uint64_t i = 0; i < n; i++) {
+            say("  %s", names[i] ? names[i] : "?");
+            const uint32_t v = number(names[i]);
+            if (v > newest) newest = v;
+            if (v >> 20 <= s->fsr && v > best) best = v, use.versionId = ids[i], chosen = names[i];
+        }
+        if (type == FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE) s->newest = newest >> 20;
+        if (n) say("fsr %s: FSR %u is wanted, taking %s", what, s->fsr, chosen ? chosen : "the library's own choice");
         return uint32_t(n);
     }
 
@@ -82,7 +143,7 @@ struct Fsr final : Vendor {
             destroy(&c.context, nullptr);
         }
         c = {nullptr, j.w, j.h, j.toW, j.toH, exposure};
-        ffxCreateBackendVKDesc backend = {{FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK, nullptr}, device};
+        ffxCreateBackendVKDesc backend = {{FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK, useUpscaling.versionId ? &useUpscaling.header : nullptr}, device};
         ffxCreateContextDescUpscaleVersion version = {{FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION, &backend.header}, FFX_UPSCALER_VERSION};
         ffxCreateContextDescUpscale u = {};
         u.header = {FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE, &version.header};
@@ -120,7 +181,7 @@ struct Fsr final : Vendor {
             destroy(&c.context, nullptr);
         }
         c = {nullptr, j.w, j.h, j.toW, j.toH, false};
-        ffxCreateBackendVKDesc backend = {{FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK, nullptr}, device};
+        ffxCreateBackendVKDesc backend = {{FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK, useBetween.versionId ? &useBetween.header : nullptr}, device};
         ffxCreateContextDescFrameGenerationVersion version = {{FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_VERSION, &backend.header}, FFX_FRAMEGENERATION_VERSION};
         ffxCreateContextDescFrameGeneration g = {};
         g.header = {FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, &version.header};

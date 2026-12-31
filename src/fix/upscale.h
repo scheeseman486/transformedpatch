@@ -17,6 +17,10 @@ const char* missing(const wchar_t* folder, Method antialiasing, Method generatio
 void install(const wchar_t* folder, frame::Log log); // where the helper and the vendors' files are
 void want(Method antialiasing, Method generation); // two separate choices, and they needn't be the same maker's
 void preset(int dlss); // which of DLSS's models ([Graphics] DlssPreset): 10 is J, 11 K, 12 L, 13 M. 0: Nvidia's choice
+void fsrVersion(int major); // [Graphics] FsrVersion: 3 or 4. A card without FSR 4 gets 3, and the log says so
+// How the antialiasing's start goes, for the note that outlives a hang (core/upscaler_trial.h). From any thread.
+enum class Trial { Starting, Over, Hung }; // Over: it works, or failed without harm
+void onTrial(void (*note)(Trial, const char* name)); // the name is as in "FSR 3.1.6", or "" before the helper has said
 void debugPicture(bool on); // the vendor's own, in place of the result
 Method wanted();           // for the antialiasing
 bool active();             // either
@@ -31,6 +35,7 @@ void update(IDirect3DDevice9* dev, UINT w, UINT h, UINT toW, UINT toH, const Out
 bool ready(); // the helper is there
 bool gaveUp(); // it failed or ended, and won't be started again for what is wanted
 const char* why(); // it gave up, for the log
+bool unproven(); // the helper has jobs and none has come back yet
 bool generates(); // frames, as far as the last one tells: not in split-screen
 
 struct Camera {

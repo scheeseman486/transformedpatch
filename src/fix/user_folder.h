@@ -13,6 +13,7 @@ namespace user_folder {
 
 inline constexpr wchar_t kVariable[] = L"TransformedUserFolder";
 inline constexpr wchar_t kIni[] = L"TransformedFix.ini";
+inline constexpr wchar_t kTrial[] = L"upscaler-start.txt";
 
 struct Places {
     std::wstring ini;     // the patch's settings
@@ -20,14 +21,15 @@ struct Places {
     std::wstring racers;  // which added racers are on (table_changes.h)
     std::wstring data;    // folder that mirrors the game's Data (data_folder.h)
     std::wstring logs;    // folder
+    std::wstring trial;   // there while FSR or DLSS starts, and after a start that failed (core/upscaler_trial.h)
 };
 
 inline Places inDocuments(const std::wstring& user) {
-    return {user + kIni, user + L"TransformedFix.old.ini", user + L"racers.ini", user + L"Data\\", user + L"logs\\"};
+    return {user + kIni, user + L"TransformedFix.old.ini", user + L"racers.ini", user + L"Data\\", user + L"logs\\", user + kTrial};
 }
 inline Places inGameFolder(const std::wstring& game) {
     const std::wstring patch = game + L"TransformedPatch\\";
-    return {game + kIni, patch + L"TransformedFix.old.ini", patch + L"racers.ini", patch + L"Data\\", game};
+    return {game + kIni, patch + L"TransformedFix.old.ini", patch + L"racers.ini", patch + L"Data\\", game, patch + kTrial};
 }
 
 // For the game's own process: the folder the launcher named, or "".

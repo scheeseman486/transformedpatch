@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <string>
 #include <vector>
 
 namespace {
@@ -88,7 +89,6 @@ bool openDevice(vk::Device& d, Vendor* v, helper::Shared& s, Vendor* also) {
     vkEnumerateDeviceExtensionProperties(d.physical, nullptr, &n, nullptr);
     there.resize(n);
     vkEnumerateDeviceExtensionProperties(d.physical, nullptr, &n, there.data());
-    if (s.vendor == helper::Vendor::Fsr) trace::missing(d, there.data(), n);
     use = {VK_KHR_EXTERNAL_MEMORY_WIN32_EXTENSION_NAME, VK_KHR_EXTERNAL_SEMAPHORE_WIN32_EXTENSION_NAME};
     for (const char* e : use)
         if (!has(there, e)) return fail(why, "the graphics driver can't share pictures between programs");
@@ -111,6 +111,34 @@ bool openDevice(vk::Device& d, Vendor* v, helper::Shared& s, Vendor* also) {
     vkGetPhysicalDeviceFeatures2(d.physical, &f);
     f.features.robustBufferAccess = f1.protectedMemory = f2.bufferDeviceAddressCaptureReplay = f2.bufferDeviceAddressMultiDevice = f3.robustImageAccess = 0;
     if (!f2.timelineSemaphore) return fail(why, "the graphics driver is too old: it has no timeline semaphores");
+    // What AMD's shaders use beyond that, turned on as in AMD's own sample. FSR 3.1 uses the first, FSR 4 may use each of
+    // them, depending on the card. A shader that uses what isn't on may do anything, up to hanging the card.
+    VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR};
+    VkPhysicalDeviceCooperativeMatrixFeaturesKHR matrices = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR};
+    VkPhysicalDeviceShaderFloat8FeaturesEXT small = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT};
+    if (s.vendor == helper::Vendor::Fsr || s.generator == helper::Vendor::Fsr) {
+        VkPhysicalDeviceFeatures2 more = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        const auto ask = [&](const char* e, auto& what) {
+            if (has(there, e)) what.pNext = more.pNext, more.pNext = &what;
+        };
+        ask(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, derivatives);
+        ask(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, matrices);
+        ask(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, small);
+        vkGetPhysicalDeviceFeatures2(d.physical, &more);
+        matrices.cooperativeMatrixRobustBufferAccess = 0;
+        std::string on;
+        const auto turnOn = [&](const char* e, auto& what, bool can) {
+            if (!can) return;
+            what.pNext = f1.pNext;
+            f1.pNext = &what;
+            add(e);
+            on += (on.empty() ? "" : ", ") + std::string(e);
+        };
+        turnOn(VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME, derivatives, derivatives.computeDerivativeGroupLinear || derivatives.computeDerivativeGroupQuads);
+        turnOn(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, matrices, matrices.cooperativeMatrix);
+        turnOn(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, small, small.shaderFloat8 && small.shaderFloat8CooperativeMatrix && matrices.cooperativeMatrix);
+        say("for FSR, turned on: %s", on.empty() ? "nothing, as the driver has none of it" : on.c_str());
+    }
     const float priority = 1;
     const VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, nullptr, 0, d.family, 1, &priority};
     const VkDeviceCreateInfo dc = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &f, 0, 1, &q, 0, nullptr, uint32_t(use.size()), use.data(), nullptr};

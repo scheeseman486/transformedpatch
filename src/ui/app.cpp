@@ -24,6 +24,7 @@
 
 #include <functional>
 #include <SDL3/SDL.h>
+#include <shellapi.h>
 #include <imgui.h>
 #include <imgui_impl_sdlrenderer3.h>
 
@@ -93,6 +94,9 @@ struct PageSpec {
     RacersView::Stage miku = RacersView::Stage::None;    // "miku", "mikudone", "mikufail", "mikufiles"
     bool mikuDownloading = false;                        // "mikudownload"
     bool mikuChosen = false;                             // "mikuchosen": "mikufiles" with both files chosen
+    bool radeon = false;                                 // "radeon": a sample card with FSR 4, and FSR on
+    bool compat = false;                                 // "compat": the compatibility message
+    int trial = 0;                                       // "trial3", "trial4", "trialdlss": what stopped working
 };
 
 PageSpec parsePageSpec(const std::string& spec) {
@@ -145,6 +149,11 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "mikudone") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Done; }
         else if (t == "mikufiles") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Files; }
         else if (t == "mikuchosen") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Files; ps.mikuChosen = true; }
+        else if (t == "radeon") { ps.page = Page::Display; ps.radeon = true; }
+        else if (t == "compat") ps.compat = true;
+        else if (t == "trial3") ps.trial = 3;
+        else if (t == "trial4") ps.trial = 4;
+        else if (t == "trialdlss") ps.trial = 2;
         else if (t == "mikufail") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Failed; }
         else if (t.size() == 2 && t[0] == 'p' && t[1] >= '1' && t[1] <= '4') ps.player = t[1] - '1';
         pos = end + 1;
@@ -228,6 +237,9 @@ private:
     void initImGui();
     void shutdown();
     void startBackgroundWork();
+    void begin();
+    void settleTrial();
+    void openProperties();
     void refreshPads();
     void rebuildPads();
     std::string sdlPadText(SDL_JoystickID id);
@@ -312,6 +324,7 @@ private:
     Uint64 launchForSteam_ = 0;      // Launch waits for Steam to say which pads are, until then at most
     Uint64 listenUntil_ = 0;
     // Auto launch.
+    bool begun_ = false, shown_ = false, counted_ = false;  // see begin()
     Uint64 countdownStart_ = 0, countdownMs_ = 0;
     bool countdownFired_ = false;
     std::map<SDL_JoystickID, Uint64> padOpened_;
@@ -419,8 +432,56 @@ void App::shutdown() {
     SDL_Quit();
 }
 
+// What waits for the player to have read the messages: the launcher has closed by itself in a compatibility mode, most
+// likely while it lists the graphics cards, so the message about that is answered first.
+void App::begin() {
+    if (!begun_ && !st_.compatibility.any()) {
+        begun_ = true;
+        startBackgroundWork();
+    }
+    settleTrial();
+    if (begun_ && shown_ && !counted_ && !st_.notice() && !prof_.trial) {
+        counted_ = true;
+        startCountdown();
+    }
+}
+
+// The answer to "FSR turned off". Not while the patch is being set up: its settings are read again after that.
+void App::settleTrial() {
+    if (!begun_ || !st_.trialAnswer || st_.fix.busy)
+        return;
+    log::write("%s: %s", upscalerName(prof_.trial->upscaler, prof_.trial->fsrVersion).c_str(), st_.trialAnswer == 1 ? "turned off" : "kept");
+    if (st_.trialAnswer == 1) {
+        const bool was = prof_.settings.antialias;
+        chooseAntialiasing(kAaFxaa, prof_.settings.antialias, prof_.patch);
+        prof_.settingsDirty |= was != prof_.settings.antialias;
+        prof_.patchDirty = true;
+    }
+    prof_.trial.reset();
+    prof_.trialSettled = true;
+    st_.trialAnswer = 0;
+    redraw_ = std::max(redraw_, 2);
+}
+
+// Windows' own windows for them, with the Compatibility page.
+void App::openProperties() {
+    wchar_t self[MAX_PATH * 2] = {};
+    GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
+    for (const std::wstring& file : {st_.compatibility.launcher.empty() ? L"" : std::wstring(self), st_.compatibility.game.empty() ? L"" : prof_.paths.gameExe()}) {
+        if (file.empty())
+            continue;
+        SHELLEXECUTEINFOW e = {};
+        e.cbSize = sizeof e;
+        e.fMask = SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI;
+        e.hwnd = static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+        e.lpVerb = L"properties";
+        e.lpFile = file.c_str();
+        if (!ShellExecuteExW(&e))
+            log::write("properties don't open (%lu)", static_cast<unsigned long>(GetLastError()));
+    }
+}
+
 void App::startBackgroundWork() {
-    worker_.start();
     const DisplayMode desktop = st_.desktop;
     worker_.post([this, desktop] {
         std::vector<Adapter> adapters = enumerateAdapters();
@@ -481,6 +542,7 @@ void App::installFix() {
             st_.fix.error = r.error;
             st_.fix.updated = r.updated;
             adoptPatch(prof_);
+            settleTrial();
             refreshUpscalers();
             redraw_ = std::max(redraw_, 1);
             if (launchWaiting_ && !scanBusy_ && !scanDue_) {
@@ -1378,7 +1440,7 @@ void App::frame() {
     }
 
     // Page shortcuts that apply everywhere.
-    const bool modal = st_.licencesOpen || st_.installPopover() || st_.launchMenu;
+    const bool modal = st_.licencesOpen || st_.installPopover() || st_.launchMenu || st_.notice();
     if (!modal && (in_.pagePrev || in_.pageNext) &&
         std::find(std::begin(kTabPages), std::end(kTabPages), st_.page) != std::end(kTabPages)) {
         const int n = static_cast<int>(std::size(kTabPages));
@@ -1408,7 +1470,19 @@ void App::frame() {
         r.progress = import_->progress.done.load();
         r.downloading = import_->progress.downloading.load();
     }
-    if (st_.dlss.popover()) {
+    if (st_.notice()) {
+        // Main underneath is inert.
+        Ui inert;
+        inert.beginFrame(FrameInput{}, InputMode::Mouse);
+        Ctx under{inert, painter, v_, st_, art_};
+        drawMain(under);
+        st_.page = Page::Main;
+        ui_.beginFrame(in_, mode_);
+        Ctx c{ui_, painter, v_, st_, art_};
+        drawNotice(c);
+        if (!st_.notice())
+            redraw_ = std::max(redraw_, 2);
+    } else if (st_.dlss.popover()) {
         // The Display page underneath is inert.
         Ui inert;
         inert.beginFrame(FrameInput{}, InputMode::Mouse);
@@ -1593,6 +1667,10 @@ void App::applyRequests() {
         openPage(st_.requestOpenPage);
         st_.requestOpenPage = nullptr;
     }
+    if (st_.requestProperties) {
+        st_.requestProperties = false;
+        openProperties();
+    }
     if (st_.requestReset) {
         st_.requestReset = false;
         const bool wasWindowed = prof_.prefs.windowed;
@@ -1755,6 +1833,16 @@ int App::screenshot() {
         st_.upscalers.dlss = false;
         st_.upscalers.dlssVersion.clear();
     }
+    if (ps.radeon) {
+        st_.cards = {"AMD Radeon RX 6850M XT"};
+        st_.adapters.clear();
+        st_.upscalers.helper = st_.upscalers.fsr = true;
+        prof_.patch.upscaler = 1;
+    }
+    if (ps.compat)
+        st_.compatibility = {"Windows 7", "Windows 8", ""};
+    if (ps.trial)
+        prof_.trial = UpscalerTrial{ps.trial != 3, ps.trial == 2 ? 2 : 1, ps.trial == 4 ? 4 : 3, ps.trial == 4 ? "FSR 4.1.2" : "", ""};
     st_.dlss.stage = ps.dlss;
     st_.dlss.progress = 0.37f;
     st_.dlss.message = "The download broke off.";
@@ -1859,7 +1947,12 @@ int App::run() {
     pack_.load(prof_.paths.artPack());
     art_.init(renderer_, &worker_, &pack_);
     glyphImages_.init(renderer_);
-    startBackgroundWork();
+    worker_.start();
+    if (prof_.prefs.compatibilityWarning)
+        st_.compatibility = compatibilityModes(prof_.paths);
+    if (st_.notice())
+        log::write("message shown: %s", st_.compatibility.any() ? "compatibility mode" : "FSR or DLSS turned off");
+    begin();
 
     // The first frame decodes the art on the spot, so the window never shows without it.
     art_.setSynchronous(true);
@@ -1868,7 +1961,8 @@ int App::run() {
     SDL_ShowWindow(window_);
     frame();
     log::write("first frame at %.0f ms", log::sinceStartMs());
-    startCountdown();
+    shown_ = true;
+    begin();
 
     // Controllers after the window is up: enumerating them can take a while. Under Proton
     // with Steam Input on, Wine shows only Steam's virtual pads, as 045e:028e, and Steam's
@@ -1899,11 +1993,12 @@ int App::run() {
             frame();
         }
         applyRequests();
+        begin();
     }
     if (!launched_) {
         log::write("closed without launching");
         worker_.stop();  // it may be writing TransformedFix.ini
-        if (prof_.settingsDirty || prof_.prefsDirty || prof_.patchDirty || prof_.firstRun)
+        if (prof_.settingsDirty || prof_.prefsDirty || prof_.patchDirty || prof_.trialSettled || prof_.firstRun)
             saveProfile(prof_);
     }
     shutdown();

@@ -19,6 +19,8 @@ void drawLicences(Ctx& c);
 // The racer import's progress and result, over the Mods page.
 void drawRacerImport(Ctx& c);
 void drawDlssInstall(Ctx& c);
+// What has to be answered before anything else, over Main.
+void drawNotice(Ctx& c);
 
 const char* languageName(int language);
 

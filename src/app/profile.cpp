@@ -30,6 +30,14 @@ Profile loadProfile(const Paths& paths) {
     if (p.patchInstalled && win::readFile(paths.patchIni(), text))
         p.patch = readPatchSettings(text);
     p.patchSaved = p.patch;
+    if (win::readFile(paths.places().trial, text) && (p.trial = readTrial(text))) {
+        log::write("%s (%s)", trialSaid(*p.trial).c_str(), p.trial->when.c_str());
+        // From the file itself: before the patch's files are in place, p.patch isn't the player's.
+        if (std::string ini; win::readFile(paths.patchIni(), ini) && !stillChosen(*p.trial, readPatchSettings(ini))) {  // changed by hand since
+            p.trial.reset();
+            p.trialSettled = true;
+        }
+    }
     return p;
 }
 
@@ -140,6 +148,10 @@ bool saveProfile(Profile& p) {
             log::write("couldn't write TransformedFix.ini (%lu)", static_cast<unsigned long>(GetLastError()));
             ok = false;
         }
+    }
+    if (ok && p.trialSettled && !p.patchDirty) {  // only now: until the choice is written, the next game would try again
+        DeleteFileW(p.paths.places().trial.c_str());
+        p.trialSettled = false;
     }
     return ok;
 }

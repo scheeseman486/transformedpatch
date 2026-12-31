@@ -148,6 +148,17 @@ std::string compatibilityOf(const std::wstring& exe) {
     return all;
 }
 
+CompatibilityModes compatibilityModes(const Paths& paths) {
+    wchar_t self[MAX_PATH * 2] = {};
+    GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
+    CompatibilityModes m;
+    m.launcher = pretendedWindows(compatibilityOf(self));
+    m.game = pretendedWindows(compatibilityOf(paths.gameExe()));
+    if (m.launcher.empty())  // else it's Windows' own doing
+        m.inherited = pretendedWindows(win::u8(win::envVar(L"__COMPAT_LAYER")));
+    return m;
+}
+
 void logSystem(const Paths& paths) {
     const std::string parent = parentOf(GetCurrentProcess());
     log::write("%s%s", osVersion().c_str(), !win::isWine() && elevated() ? ", as administrator" : "");

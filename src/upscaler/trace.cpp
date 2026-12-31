@@ -291,13 +291,6 @@ void others(const wchar_t* folder) {
     say("others' files in here: %s", joined(names).c_str());
 }
 
-void missing(vk::Device&, const VkExtensionProperties* there, uint32_t count) {
-    std::vector<std::string> has, hasnt;
-    for (const char* e : {"VK_KHR_compute_shader_derivatives", "VK_KHR_cooperative_matrix", "VK_EXT_shader_float8", "VK_AMD_device_coherent_memory", "VK_EXT_pipeline_robustness"})
-        (std::any_of(there, there + count, [&](const auto& p) { return !strcmp(p.extensionName, e); }) ? has : hasnt).push_back(e);
-    say("Vulkan extensions not switched on: %s; not in the driver: %s", joined(has).c_str(), joined(hasnt).c_str());
-}
-
 void start(vk::Device& d, VkSemaphore order) {
     g_d = &d;
     g_order = order;

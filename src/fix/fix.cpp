@@ -30,6 +30,7 @@
 #include "pads.h"
 #include "scaled.h"
 #include "shaders.h"
+#include "trial_note.h"
 #include "upscale.h"
 #include "wheels.h"
 
@@ -47,6 +48,7 @@ struct Config {
     int between; // frame generation: 0 off, 1 FSR, 2 DLSS (3: a copy, for tests)
     int screenHz; // for tests, in place of the real one
     int upscaler; // 0: none, 1: FSR, 2: DLSS, 3: a copy, for tests
+    int fsr; // which FSR: 3 or 4
     int motion; // 2: on and off in turn every 64 frames, to measure what it costs
     bool motionForUpscaler; // the vectors are on only because FSR or DLSS needs them
     bool hdr, hdrGameCurve;
@@ -61,6 +63,7 @@ constexpr const char* kMethodNames[] = {"none", "FSR", "DLSS", "the copying test
 // The launcher's log repeats the last line that starts with "anti-aliasing: " (src/core/launch_check.h).
 
 wchar_t g_ini[MAX_PATH * 2], g_dir[MAX_PATH];
+std::wstring g_trial; // user_folder::Places::trial
 FILE* g_log;
 // Online play couldn't be blocked, so the game is left exactly as it is (see patchCode).
 bool g_unpatched;
@@ -170,6 +173,11 @@ void loadConfig() {
     if (const char* why = upscale::missing(upscalers.c_str(), kMethods[cfg.upscaler], upscale::Method::None)) {
         logf("anti-aliasing: %s is NOT running: %s. The game's own is used", kMethodNames[cfg.upscaler], why);
         cfg.upscaler = 0;
+    }
+    cfg.fsr = iniInt(L"Graphics", L"FsrVersion", 3) == 4 ? 4 : 3;
+    if (const std::string why = trial_note::install(g_trial, cfg.upscaler, cfg.fsr); cfg.upscaler && !why.empty()) {
+        logf("anti-aliasing: %s is NOT running: %s. It stays off until you've chosen again in the launcher", kMethodNames[cfg.upscaler], why.c_str());
+        cfg.upscaler = cfg.between = 0;
     }
     if (const char* why = upscale::missing(upscalers.c_str(), upscale::Method::None, kMethods[cfg.between])) {
         logf("frame generation: off, as %s", why);
@@ -1996,6 +2004,8 @@ void patchCode() {
         temporal::want(cfg.temporal && !cfg.upscaler && !cfg.between);
         upscale::install((std::wstring(g_dir) + L"upscalers").c_str(), logf);
         upscale::preset(dlssPreset());
+        upscale::fsrVersion(cfg.fsr);
+        upscale::onTrial(trial_note::put);
         upscale::debugPicture(iniInt(L"Debug", L"GeneratorView", 0));
         cfg.ownContact = iniInt(L"Debug", L"OwnContact", 0);
         cfg.ownParticles = iniInt(L"Debug", L"OwnParticles", 0); // 2: in turn, like Motion
@@ -2097,7 +2107,7 @@ void logEnd() {
 } // namespace
 
 BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
-    if (reason == DLL_PROCESS_DETACH) logEnd();
+    if (reason == DLL_PROCESS_DETACH) trial_note::quit(), logEnd();
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     DisableThreadLibraryCalls(inst);
     GetModuleFileNameW(nullptr, g_dir, MAX_PATH); // the game's folder: this file is in TransformedPatch
@@ -2108,6 +2118,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
     if (nt->FileHeader.TimeDateStamp != 0x52d66954) return TRUE;
     const user_folder::Places places = user_folder::find(g_dir);
     wcsncpy(g_ini, places.ini.c_str(), MAX_PATH * 2 - 1);
+    g_trial = places.trial;
     g_log = user_folder::openLog(places.logs, L"TransformedFix");
     logStart();
     if (!iniInt(L"Patch", L"Enabled", 1)) {
