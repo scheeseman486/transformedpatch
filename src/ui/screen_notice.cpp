@@ -48,8 +48,7 @@ void drawNotice(Ctx& c) {
     AppState& st = c.st;
     Profile& prof = *st.profile;
     if (st.compatibility.any()) {
-        // Steam's own setting is on Steam's file, which isn't ours to open.
-        const bool ours = !st.compatibility.launcher.empty() || !st.compatibility.game.empty();
+        const bool ours = st.compatibility.own();  // else it's on another program's file, such as Steam's
         const Choice kChoices[] = {{"compatnever", "Don't show again", ButtonStyle::Outline},
                                    {"compatgo", "Continue", ButtonStyle::Light},
                                    {"compatopen", ours ? "Open Properties" : "Quit", ButtonStyle::Primary}};

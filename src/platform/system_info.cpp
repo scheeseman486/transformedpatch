@@ -31,32 +31,52 @@ std::string fileText(const std::wstring& path) {
     return std::to_string(a.nFileSizeLow) + " bytes";  // no version: DXVK gives Windows' own
 }
 
-// Windows' real build. Under a compatibility setting the function for it says what an old Windows would.
-std::string realBuild() {
-    wchar_t build[16] = {};
-    DWORD size = sizeof build;
-    RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", L"CurrentBuildNumber", RRF_RT_REG_SZ, nullptr, build, &size);
-    return win::u8(build);
+// What Windows says it is. In a compatibility mode that's the old one: "6.1 build 7600" on Windows 11.
+WindowsVersion toldWindows() {
+    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+    OSVERSIONINFOW info{};
+    info.dwOSVersionInfoSize = sizeof info;
+    const auto get = reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion")));
+    if (!get || get(&info) != 0)
+        return {};
+    return {info.dwMajorVersion, info.dwMinorVersion, info.dwBuildNumber};
+}
+
+// What it is: from KUSER_SHARED_DATA (ntddk.h), which the kernel fills in and every process can read at this address.
+// No mode changes it, whereas some do change what the registry says. The build is there since Windows 10, else 0.
+WindowsVersion realWindows() {
+    const auto at = [](ULONG_PTR offset) { return *reinterpret_cast<const volatile ULONG*>(0x7ffe0000 + offset); };
+    return {at(0x26c), at(0x270), at(0x260) & 0xffff};
+}
+
+std::string versionText(WindowsVersion v) {
+    return std::to_string(v.major) + "." + std::to_string(v.minor) + (v.build ? " build " + std::to_string(v.build) : "");
+}
+
+// One of the two places Windows' own Properties window writes to. Both in the 64-bit view.
+std::string settingsOf(const std::wstring& exe, bool allUsers) {
+    wchar_t value[1024] = {};
+    DWORD size = sizeof value;
+    if (RegGetValueW(allUsers ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers", exe.c_str(),
+                     RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, value, &size) != ERROR_SUCCESS)
+        return "";
+    return win::u8(value);
+}
+
+std::wstring ownFile() {
+    wchar_t self[MAX_PATH * 2] = {};
+    GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
+    return self;
 }
 
 } // namespace
 
 std::string osVersion() {
-    using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
-    std::string v = "Windows";
-    if (const auto get = reinterpret_cast<RtlGetVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "RtlGetVersion")))) {
-        OSVERSIONINFOW info{};
-        info.dwOSVersionInfoSize = sizeof info;
-        if (get(&info) == 0) {
-            char buf[64];
-            std::snprintf(buf, sizeof buf, "Windows %lu.%lu build %lu", info.dwMajorVersion, info.dwMinorVersion,
-                          info.dwBuildNumber);
-            v = buf;
-            if (const std::string real = realBuild(); !real.empty() && real != std::to_string(info.dwBuildNumber))
-                v += ", really build " + real;
-        }
-    }
+    const WindowsVersion told = toldWindows(), real = realWindows();
+    std::string v = told.major ? "Windows " + versionText(told) : "Windows";
+    if (told.major && (told.major != real.major || told.minor != real.minor || (real.build && told.build != real.build)))
+        v += ", really " + versionText(real);
     using WineVersionFn = const char*(CDECL*)();
     if (const auto wine = reinterpret_cast<WineVersionFn>(reinterpret_cast<void*>(GetProcAddress(ntdll, "wine_get_version"))))
         v += std::string(", Wine ") + wine();
@@ -136,27 +156,23 @@ bool elevated() {
 }
 
 std::string compatibilityOf(const std::wstring& exe) {
-    std::string all;
-    for (const HKEY root : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
-        wchar_t value[512] = {};
-        DWORD size = sizeof value;
-        // The 64-bit view: that's where Windows' own Properties window writes.
-        if (RegGetValueW(root, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers", exe.c_str(),
-                         RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, value, &size) == ERROR_SUCCESS && *value)
-            all += (all.empty() ? "" : "; ") + win::u8(value) + (root == HKEY_LOCAL_MACHINE ? " (all users)" : "");
-    }
-    return all;
+    const std::string mine = settingsOf(exe, false), all = settingsOf(exe, true);
+    return mine + (mine.empty() || all.empty() ? "" : "; ") + (all.empty() ? "" : all + " (all users)");
 }
 
 CompatibilityModes compatibilityModes(const Paths& paths) {
-    wchar_t self[MAX_PATH * 2] = {};
-    GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
-    CompatibilityModes m;
-    m.launcher = pretendedWindows(compatibilityOf(self));
-    m.game = pretendedWindows(compatibilityOf(paths.gameExe()));
-    if (m.launcher.empty())  // else it's Windows' own doing
-        m.inherited = pretendedWindows(win::u8(win::envVar(L"__COMPAT_LAYER")));
-    return m;
+    CompatibilityFacts f;
+    if (!win::isWine()) {  // there a program's version is winecfg's business
+        f.told = toldWindows();
+        f.real = realWindows();
+    }
+    f.applied = win::u8(win::envVar(L"__COMPAT_LAYER"));
+    f.launcherUser = settingsOf(ownFile(), false);
+    f.launcherAll = settingsOf(ownFile(), true);
+    f.gameUser = settingsOf(paths.gameExe(), false);
+    f.gameAll = settingsOf(paths.gameExe(), true);
+    f.parent = parentOf(GetCurrentProcess());
+    return compatibilityModes(f);
 }
 
 void logSystem(const Paths& paths) {
@@ -164,14 +180,12 @@ void logSystem(const Paths& paths) {
     log::write("%s%s", osVersion().c_str(), !win::isWine() && elevated() ? ", as administrator" : "");
     log::write("%s; from %s", steamText().c_str(), parent.empty() ? "a program that's gone" : parent.c_str());
     log::write("game folder: %s", win::u8(paths.gameDir).c_str());
-    wchar_t self[MAX_PATH * 2] = {};
-    GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
-    if (const std::string c = compatibilityOf(self); !c.empty())
+    if (const std::string c = compatibilityOf(ownFile()); !c.empty())
         log::write("compatibility settings, launcher: %s", c.c_str());
     if (const std::string c = compatibilityOf(paths.gameExe()); !c.empty())
         log::write("compatibility settings, game: %s", c.c_str());
     if (const std::wstring layer = win::envVar(L"__COMPAT_LAYER"); !layer.empty())
-        log::write("compatibility settings, inherited: %s", win::u8(layer).c_str());
+        log::write("compatibility settings, in effect: %s", win::u8(layer).c_str());
 }
 
 void logOthers(const Paths& paths) {

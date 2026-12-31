@@ -95,7 +95,7 @@ struct PageSpec {
     bool mikuDownloading = false;                        // "mikudownload"
     bool mikuChosen = false;                             // "mikuchosen": "mikufiles" with both files chosen
     bool radeon = false;                                 // "radeon": a sample card with FSR 4, and FSR on
-    bool compat = false;                                 // "compat": the compatibility message
+    int compat = 0;                                      // "compat", "compatall", "compatsteam": the compatibility message
     int trial = 0;                                       // "trial3", "trial4", "trialdlss": what stopped working
 };
 
@@ -150,7 +150,9 @@ PageSpec parsePageSpec(const std::string& spec) {
         else if (t == "mikufiles") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Files; }
         else if (t == "mikuchosen") { ps.page = Page::Mods; ps.miku = RacersView::Stage::Files; ps.mikuChosen = true; }
         else if (t == "radeon") { ps.page = Page::Display; ps.radeon = true; }
-        else if (t == "compat") ps.compat = true;
+        else if (t == "compat") ps.compat = 1;
+        else if (t == "compatall") ps.compat = 2;
+        else if (t == "compatsteam") ps.compat = 3;
         else if (t == "trial3") ps.trial = 3;
         else if (t == "trial4") ps.trial = 4;
         else if (t == "trialdlss") ps.trial = 2;
@@ -467,7 +469,7 @@ void App::settleTrial() {
 void App::openProperties() {
     wchar_t self[MAX_PATH * 2] = {};
     GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
-    for (const std::wstring& file : {st_.compatibility.launcher.empty() ? L"" : std::wstring(self), st_.compatibility.game.empty() ? L"" : prof_.paths.gameExe()}) {
+    for (const std::wstring& file : {st_.compatibility.launcherOwn ? std::wstring(self) : L"", st_.compatibility.game.empty() ? L"" : prof_.paths.gameExe()}) {
         if (file.empty())
             continue;
         SHELLEXECUTEINFOW e = {};
@@ -1839,8 +1841,9 @@ int App::screenshot() {
         st_.upscalers.helper = st_.upscalers.fsr = true;
         prof_.patch.upscaler = 1;
     }
-    if (ps.compat)
-        st_.compatibility = {"Windows 7", "Windows 8", ""};
+    if (ps.compat)  // as in GitHub issue 6, with the game's for all users, and from Steam alone
+        st_.compatibility = ps.compat == 3 ? CompatibilityModes{"Windows 7", false, "", false, "steam.exe"}
+                                           : CompatibilityModes{"Windows 7", true, "Windows 8", ps.compat == 2, "steam.exe"};
     if (ps.trial)
         prof_.trial = UpscalerTrial{ps.trial != 3, ps.trial == 2 ? 2 : 1, ps.trial == 4 ? 4 : 3, ps.trial == 4 ? "FSR 4.1.2" : "", ""};
     st_.dlss.stage = ps.dlss;
