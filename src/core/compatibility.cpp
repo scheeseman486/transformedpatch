@@ -79,12 +79,13 @@ std::string compatibilityText(const CompatibilityModes& m) {
         return "";
     std::string s = "Windows runs the ";
     if (m.launcher.empty())
-        s += "game in " + m.game + " mode. It can close by itself then.";
+        s += "game in " + m.game + " mode.";
     else if (m.game == m.launcher)
-        s += "launcher and the game in " + m.launcher + " mode. They can close by themselves then.";
+        s += "launcher and the game in " + m.launcher + " mode.";
     else
-        s += "launcher in " + m.launcher + " mode, and the game " + (m.game.empty() ? "with it" : "in both that and " + m.game + " mode") +
-             ". They can close by themselves then.";
+        s += "launcher in " + m.launcher + " mode, and the game " + (m.game.empty() ? "with it" : "in both that and " + m.game + " mode") + ".";
+    if (!m.launcher.empty())  // only the launcher was ever seen to close
+        s += " The launcher may close when run with this setting.";
     if (!m.launcher.empty() && !m.launcherOwn)
         s += " The launcher's mode isn't its own setting, so it most likely comes from " + (m.parent.empty() ? "the program that" : m.parent + ", which") +
              " started it. Look in that program's Properties, under Compatibility.";
