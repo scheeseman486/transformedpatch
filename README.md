@@ -28,6 +28,15 @@ It has two parts, in one download:
 - **Transformed Launcher** replaces the game's rather busted `Launcher.exe` (which isn't actually a launcher lol). The new launcher replicates the functionality of the original configuration utility, but with a new, more controller friendly fullscreen UI. It also sets up Transformed Fix.
 - **Transformed Fix** is a patch that fixes bugs and enhances the game as it runs, without changing the game's files: unlocked frame rate, DLSS and FSR, HDR, supersampling, anisotropic filtering, arbitrary aspect ratio, *much* better shadows and ambient occlusion, full-detail LODs.
 
+# Downloads
+
+Currently the patch is still in pre-release testing.
+
+For Nvidia users, [v0.7.5](https://github.com/doitsujin/dxvk/releases/tag/v2.5.1) is recommended for now.
+AMD GPUs are considerably less tested and FSR support on those cards is still a work in progress. Try [v0.7.5 upscaling fix test](https://github.com/scheeseman486/transformedpatch/releases/tag/v0.7.5-upscaling-fix-test) and report your findings in the ["Crashes and freezes" issue](https://github.com/scheeseman486/transformedpatch/issues/6).
+
+# Transformed Patch
+
 ## The new launcher
 
 The original game's launcher was pretty broken. Controller support was "handled" using mouse emulation and it's been known to crash on some setups. The new launcher is entirely new, runs at desktop resolution in fullscreen by default and has more traditional controller input. It also contains the patch, the Avatar/Mii racer importer and the Hatsune Miku installer.
