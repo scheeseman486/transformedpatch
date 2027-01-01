@@ -21,7 +21,7 @@ A launcher and a runtime patch for *Sonic & All-Stars Racing Transformed*. Unoff
 - **Skippable logos, intro and credits** with the press of a button, or automatically, straight to the main menu.
 - **A few other smaller fixes here and there** like explicit support for anisotropic filtering and full detail split-screen.
 
-You need a legally owned copy of the game on Steam. Transformed Patch contains no game code or game data.
+You need a legally owned copy of the game on Steam. Transformed Patch contains no game code or game data. This project isn't a recompilation but a code injection patch, so don't expect ports to other platforms.
 
 It has two parts, in one download:
 
